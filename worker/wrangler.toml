@@ -1,0 +1,15 @@
+﻿name = "job-alert-worker"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jobbot"
+database_id = "91197585-4238-4683-94d8-812f663af43f"
+
+
+[triggers]
+crons = ["*/5 * * * *"]   # every 5 min: start job fetch, expire access, send reminders
+
+[vars]
+GITHUB_REPO = "Chandra324/job-alert-bot"

@@ -1,0 +1,25 @@
+name: job-bot
+on:
+  schedule:
+    - cron: "*/30 * * * *"      # backup only; the Cloudflare timer starts runs every 5 min
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: job-bot
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch live jobs, match users, send to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          API_SECRET: ${{ secrets.API_SECRET }}
+        run: python bot.py

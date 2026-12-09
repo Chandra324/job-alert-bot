@@ -1,0 +1,3 @@
+[{"chat":"111","skills":["java","spring boot","microservices","postgresql"],"exp":[3,4],"locs":["india","remote"],"sent":[]},
+ {"chat":"222","skills":["python","sql","data engineer"],"exp":[2,5],"locs":["bangalore","hyderabad"],"sent":[]},
+ {"chat":"333","skills":["react","typescript","javascript"],"exp":[3,4],"locs":["india"],"sent":[]}]

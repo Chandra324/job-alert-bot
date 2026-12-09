@@ -1,0 +1,249 @@
+"""Job fetcher/matcher. Runs in the cloud every 30 minutes (GitHub Actions).
+
+Reads users (skills, experience, locations) from the Cloudflare Worker, fetches LIVE openings from company
+career feeds (Greenhouse / Lever / Ashby - these only list roles that are open right now), matches each user
+on whole-word skills + experience + location, and sends each NEW job to Telegram with an Apply button.
+
+  python bot.py                 normal run
+  python bot.py --dry           use sample users from sample_users.json, print only (no send, no API calls)
+
+Env: TELEGRAM_BOT_TOKEN, WORKER_URL, API_SECRET
+"""
+import concurrent.futures as cf, hashlib, html, json, os, re, sys, time
+import urllib.parse as up, urllib.request
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+BASE = Path(__file__).parent
+DRY = "--dry" in sys.argv
+TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+WORKER = os.environ.get("WORKER_URL", "").rstrip("/")
+API_SECRET = os.environ.get("API_SECRET", "")
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
+MAX_PER_RUN = 10          # messages per user per run
+WINDOW_DAYS = 3           # only roles posted within this many days
+
+SENIOR = re.compile(r"\b(senior|sr\.?|staff|lead|principal|architect|manager|head|director|vp|distinguished)\b", re.I)
+JUNIOR = re.compile(r"\b(intern|internship|trainee|fresher|junior|jr\.?|graduate|new grad|apprentice)\b", re.I)
+GENERIC = re.compile(r"(software (engineer|developer)|\bsde\b|programmer|backend|back-end|full[\s-]?stack)", re.I)
+INDIA = re.compile(r"\b(india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|kochi|jaipur|indore|coimbatore|thiruvananthapuram|chandigarh)\b", re.I)
+LOC_ALIAS = {"delhi ncr": ["delhi", "gurgaon", "gurugram", "noida", "faridabad", "ghaziabad"],
+             "bangalore": ["bangalore", "bengaluru"], "bengaluru": ["bangalore", "bengaluru"],
+             "kochi": ["kochi", "cochin"]}
+# skill -> alternative spellings (whole-word matched, so "java" never matches "javascript")
+SKILL_ALIAS = {
+    "spring boot": ["spring boot", "springboot", "spring framework"], "microservices": ["microservice", "microservices", "micro-services"],
+    "postgresql": ["postgresql", "postgres"], "postgres": ["postgresql", "postgres"], "kubernetes": ["kubernetes", "k8s"],
+    "node": ["node.js", "nodejs", "node js"], "react": ["react", "reactjs", "react.js"], "angular": ["angular", "angularjs"],
+    "genai": ["genai", "generative ai", "llm", "llms", "large language model"], "ai": ["artificial intelligence", "genai", "machine learning"],
+    "machine learning": ["machine learning", "ml engineer", "deep learning"], "ci/cd": ["ci/cd", "ci-cd", "cicd", "jenkins", "github actions", "gitlab ci"],
+    "dotnet": [".net", "dotnet", "asp.net", "c#"], "golang": ["golang"], "aws": ["aws", "amazon web services"], "gcp": ["gcp", "google cloud"],
+    "hibernate": ["hibernate", "jpa"], "rest api": ["rest api", "restful", "rest apis"], "automation": ["automation", "sdet", "selenium"],
+    "data engineer": ["data engineer", "data engineering", "etl"], "javascript": ["javascript", "ecmascript"], "ios": ["ios", "swift"],
+}
+
+
+def skill_re(skill):
+    alts = SKILL_ALIAS.get(skill, [skill])
+    return re.compile(r"(?<![a-z0-9+#])(" + "|".join(re.escape(a) for a in alts) + r")(?![a-z0-9+#])", re.I)
+
+
+def get(url, timeout=25):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def tg_send(chat, text, url=None):
+    if DRY:
+        print(f"[dry -> {chat}] {text.splitlines()[0][:90]}")
+        return True
+    body = {"chat_id": chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if url:
+        body["reply_markup"] = {"inline_keyboard": [[{"text": "🔗 Apply / View job", "url": url}]]}
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=json.dumps(body).encode(),
+                                 headers={"content-type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=20).read()
+        return True
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 403):
+            return False
+        raise
+
+
+def api(path, body=None):
+    req = urllib.request.Request(WORKER + path, headers={"authorization": f"Bearer {API_SECRET}", "content-type": "application/json",
+                                                          "user-agent": UA["User-Agent"]},
+                                 data=json.dumps(body).encode() if body is not None else None)
+    return json.loads(urllib.request.urlopen(req, timeout=30).read())
+
+
+def jid(job_id):
+    return hashlib.sha1(job_id.encode()).hexdigest()[:8]
+
+
+# ---------------- sources (live openings only) ----------------
+def clean(t):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(t or "")))).strip()
+
+
+def parse_dt(v):
+    if not v:
+        return None
+    try:
+        if isinstance(v, (int, float)):
+            return datetime.fromtimestamp(v / 1000, timezone.utc)
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def fetch_gh(slug):
+    for j in json.loads(get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")).get("jobs", []):
+        yield dict(id=f"gh:{slug}:{j['id']}", company=slug, title=j["title"], url=j["absolute_url"],
+                   loc=(j.get("location") or {}).get("name", ""), date=parse_dt(j.get("first_published") or j.get("updated_at")),
+                   desc=clean(j.get("content")))
+
+
+def fetch_lv(slug):
+    for j in json.loads(get(f"https://api.lever.co/v0/postings/{slug}?mode=json")):
+        c = j.get("categories") or {}
+        yield dict(id=f"lv:{slug}:{j['id']}", company=slug, title=j["text"], url=j["hostedUrl"],
+                   loc=" / ".join(filter(None, [c.get("location")] + (c.get("allLocations") or []))),
+                   date=parse_dt(j.get("createdAt")), desc=j.get("descriptionPlain", ""))
+
+
+def fetch_ab(slug):
+    for j in json.loads(get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")).get("jobs", []):
+        if j.get("isListed") is False:
+            continue
+        yield dict(id=f"ab:{slug}:{j['id']}", company=slug, title=j["title"], url=j["jobUrl"],
+                   loc=j.get("location", "") + (" Remote" if j.get("isRemote") else ""),
+                   date=parse_dt(j.get("publishedAt")), desc=j.get("descriptionPlain", ""))
+
+
+def collect():
+    comps = json.loads((BASE / "companies.json").read_text())
+    tasks = [(fetch_gh, s) for s in comps.get("gh", [])] + [(fetch_lv, s) for s in comps.get("lv", [])] + \
+            [(fetch_ab, s) for s in comps.get("ab", [])]
+
+    def run(t):
+        try:
+            return list(t[0](t[1]))
+        except Exception as e:
+            print(f"source failed {t[0].__name__}:{t[1]}: {str(e)[:60]}", file=sys.stderr)
+            return []
+    out = {}
+    with cf.ThreadPoolExecutor(10) as ex:
+        for lst in ex.map(run, tasks):
+            for j in lst:
+                out.setdefault(j["id"], j)
+    return list(out.values())
+
+
+# ---------------- matching ----------------
+def loc_match(jloc, wanted):
+    jl = (jloc or "").lower().strip()
+    for w in wanted:
+        if w == "india" and INDIA.search(jl):
+            return True
+        if w == "remote" and (re.search(r"\b(worldwide|anywhere|apac|asia|global)\b", jl) or
+                              re.fullmatch(r"(fully |100% )?remote( ?\(?(any ?where|global)\)?)?", jl) or
+                              (INDIA.search(jl) and "remote" in jl)):
+            return True
+        if w in ("anywhere", "worldwide", "global", "any"):
+            return True
+        if w not in ("india", "remote") and any(a in jl for a in LOC_ALIAS.get(w, [w])):
+            return True
+    return False
+
+
+def years_fit(text, lo_u, hi_u):
+    rng = []
+    for m in re.finditer(r"(\d{1,2})\s*(\+)?\s*(?:(?:-|–|to)\s*(\d{1,2}))?\s*\+?\s*(?:years|yrs|year)", text, re.I):
+        lo = int(m.group(1))
+        if lo > 20:
+            continue
+        hi = int(m.group(3)) if m.group(3) else (lo + 10 if m.group(2) or "+" in m.group(0) else lo)
+        rng.append((lo, hi))
+    if not rng:
+        return "not stated"
+    if max(lo for lo, _ in rng) > hi_u + 1:
+        return None
+    return f"{lo_u}-{hi_u} yrs fit" if any(lo <= hi_u and hi >= lo_u for lo, hi in rng) else None
+
+
+def match(job, u, regs):
+    lo, hi = u["exp"]
+    if hi <= 5 and SENIOR.search(job["title"]):
+        return None
+    if lo >= 1 and JUNIOR.search(job["title"]):
+        return None
+    if not loc_match(job["loc"], u["locs"]):
+        return None
+    t_hits = [s for s, r in regs.items() if r.search(job["title"])]
+    d_hits = [s for s, r in regs.items() if r.search(job["desc"])]
+    if not (t_hits or len(d_hits) >= 2 or (GENERIC.search(job["title"]) and d_hits)):
+        return None
+    fit = years_fit(job["desc"] + " " + job["title"], lo, hi)
+    if fit is None:
+        return None
+    hits = list(dict.fromkeys(t_hits + d_hits))
+    return fit, hits, len(t_hits) * 3 + len(d_hits)
+
+
+def ago(d):
+    h = (datetime.now(timezone.utc) - d).total_seconds() / 3600
+    return f"{max(int(h), 0)}h ago" if h < 48 else f"{int(h // 24)}d ago"
+
+
+def fmt(j, fit, hits):
+    nl = chr(10)
+    return (f'<b>{html.escape(j["title"])}</b>{nl}🏢 {html.escape(j["company"].replace("-", " ").title())}{nl}'
+            f'📍 {html.escape(j["loc"] or "see posting")}{nl}🧰 Matches: {html.escape(", ".join(hits[:6]))}{nl}'
+            f'⏱ Experience: {fit} | Posted {ago(j["date"])}')
+
+
+def main():
+    if DRY:
+        users = json.loads((BASE / "sample_users.json").read_text())
+    elif not (WORKER and API_SECRET and TOKEN):
+        print("WORKER_URL / API_SECRET / TELEGRAM_BOT_TOKEN not set yet - nothing to do"); return
+    else:
+        users = api("/api/users")
+    if not users:
+        print("no active users"); return
+    jobs = collect()
+    now = datetime.now(timezone.utc)
+    fresh = [j for j in jobs if j["date"] and now - j["date"] <= timedelta(days=WINDOW_DAYS)]
+    print(f"fetched {len(jobs)} live postings, {len(fresh)} posted in last {WINDOW_DAYS} days, {len(users)} active users")
+    updates, blocked = [], []
+    for u in users:
+        regs = {s: skill_re(s) for s in u["skills"]}
+        sent = set(u["sent"])
+        todo = []
+        for j in fresh:
+            if jid(j["id"]) in sent:
+                continue
+            m = match(j, u, regs)
+            if m:
+                todo.append((m[2], j["date"], j, m[0], m[1]))
+        todo.sort(key=lambda x: (x[0], x[1]), reverse=True)     # best skill match first, then newest
+        if not todo:
+            continue
+        add = []
+        if len(todo) > MAX_PER_RUN:
+            tg_send(u["chat"], f"<b>{len(todo)} new jobs match your profile</b> - sending the {MAX_PER_RUN} best now, the rest in the next run.")
+        for _, _, j, fit, hits in todo[:MAX_PER_RUN]:
+            if not tg_send(u["chat"], fmt(j, fit, hits), j["url"]):
+                blocked.append(u["chat"]); break
+            add.append(jid(j["id"])); time.sleep(1.1)
+        if add:
+            updates.append({"chat": u["chat"], "add": add})
+        print(f"  user ...{str(u['chat'])[-2:]}: {len(todo)} matches, sent {len(add)}")
+    if not DRY and (updates or blocked):
+        api("/api/sent", {"updates": updates, "blocked": blocked})
+
+
+if __name__ == "__main__":
+    main()
