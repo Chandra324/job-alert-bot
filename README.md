@@ -14,7 +14,7 @@ Keep the repo PRIVATE.
 ## Access control (admin-approved, time-limited)
 * Only the owner (`OWNER_CHAT_ID` secret) is always allowed. Anyone else who messages the bot gets "request sent";
   the owner receives a notification with buttons: 1 / 3 / 7 / 14 / 30 / 90 days, Custom days, Deny, Block.
-* Access ends automatically on the chosen day (checked every 15 min); user and owner get a 24h reminder and an expiry notice.
+* Access ends automatically on the chosen day (checked every 30 min); user and owner get a 24h reminder and an expiry notice.
 * Owner commands: `/admin` (list + Grant/extend/Revoke buttons), `/grant <chat_id> <days>`, `/revoke <chat_id>`, `/block <chat_id>`.
 * Security: webhook + API secrets compared in constant time, admin actions verified server-side (a user cannot approve
   themselves), blocked users are ignored silently, pending-request cap, re-request cooldown (24h), duplicate-update
