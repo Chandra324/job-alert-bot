@@ -19,11 +19,16 @@ DRY = "--dry" in sys.argv
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 WORKER = os.environ.get("WORKER_URL", "").rstrip("/")
 API_SECRET = os.environ.get("API_SECRET", "")
+ADZUNA_ID = os.environ.get("ADZUNA_APP_ID", "")          # optional: Adzuna India is skipped when these are unset
+ADZUNA_KEY = os.environ.get("ADZUNA_APP_KEY", "")
+ADZUNA_EVERY_MIN = int(os.environ.get("ADZUNA_EVERY_MIN", "120"))   # free tier is quota-limited; the job runs every 5 min
+ADZUNA_MAX_QUERIES = 10
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 MAX_PER_RUN = 10          # messages per user per run
-WINDOW_DAYS = 3           # only roles posted within this many days
+WINDOW_DAYS = 7           # only roles posted within this many days (already-sent jobs are never repeated)
 
-SENIOR = re.compile(r"\b(senior|sr\.?|staff|lead|principal|architect|manager|head|director|vp|distinguished)\b", re.I)
+SENIOR_HARD = re.compile(r"\b(staff|lead|principal|architect|manager|head|director|vp|distinguished)\b", re.I)
+SENIOR_SOFT = re.compile(r"\b(senior|sr\.?)\b", re.I)    # allowed for profiles with 4+ years
 JUNIOR = re.compile(r"\b(intern|internship|trainee|fresher|junior|jr\.?|graduate|new grad|apprentice)\b", re.I)
 GENERIC = re.compile(r"(software (engineer|developer)|\bsde\b|programmer|backend|back-end|full[\s-]?stack)", re.I)
 INDIA = re.compile(r"\b(india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|kochi|jaipur|indore|coimbatore|thiruvananthapuram|chandigarh)\b", re.I)
@@ -122,7 +127,32 @@ def fetch_ab(slug):
                    date=parse_dt(j.get("publishedAt")), desc=j.get("descriptionPlain", ""))
 
 
-def collect():
+def adzuna_due():
+    if not (ADZUNA_ID and ADZUNA_KEY):
+        return False
+    return DRY or (int(time.time() // 60) % ADZUNA_EVERY_MIN) < 10     # one 10-minute window per period (runs are every 5 min)
+
+
+def fetch_adzuna(skills):
+    """Adzuna India, newest first. Snippets are short, so the searched skill is appended to desc as a match hint."""
+    for sk in skills[:ADZUNA_MAX_QUERIES]:
+        qs = up.urlencode({"app_id": ADZUNA_ID, "app_key": ADZUNA_KEY, "results_per_page": 50, "what": sk,
+                           "max_days_old": WINDOW_DAYS, "sort_by": "date", "content-type": "application/json"})
+        try:
+            data = json.loads(get(f"https://api.adzuna.com/v1/api/jobs/in/search/1?{qs}"))
+        except Exception as e:
+            print(f"adzuna failed for '{sk}': {type(e).__name__}", file=sys.stderr)    # never print the URL (contains the key)
+            continue
+        for j in data.get("results", []):
+            area = (j.get("location") or {}).get("area") or []
+            yield dict(id=f"az:{j['id']}", company=(j.get("company") or {}).get("display_name") or "Unknown",
+                       title=clean(j.get("title")), url=j.get("redirect_url", ""),
+                       loc=", ".join(area) or (j.get("location") or {}).get("display_name", ""),
+                       date=parse_dt(j.get("created")), desc=f"{clean(j.get('description'))} {sk}")
+        time.sleep(0.5)
+
+
+def collect(users=()):
     comps = json.loads((BASE / "companies.json").read_text())
     tasks = [(fetch_gh, s) for s in comps.get("gh", [])] + [(fetch_lv, s) for s in comps.get("lv", [])] + \
             [(fetch_ab, s) for s in comps.get("ab", [])]
@@ -138,6 +168,12 @@ def collect():
         for lst in ex.map(run, tasks):
             for j in lst:
                 out.setdefault(j["id"], j)
+    if adzuna_due():
+        skills = list(dict.fromkeys(s for u in users for s in u["skills"]))
+        n0 = len(out)
+        for j in fetch_adzuna(skills):
+            out.setdefault(j["id"], j)
+        print(f"adzuna: +{len(out) - n0} postings from {min(len(skills), ADZUNA_MAX_QUERIES)} skill searches")
     return list(out.values())
 
 
@@ -168,14 +204,16 @@ def years_fit(text, lo_u, hi_u):
         rng.append((lo, hi))
     if not rng:
         return "not stated"
-    if max(lo for lo, _ in rng) > hi_u + 1:
+    if max(lo for lo, _ in rng) > hi_u + 2:      # tolerate asks up to 2 yrs above your range
         return None
-    return f"{lo_u}-{hi_u} yrs fit" if any(lo <= hi_u and hi >= lo_u for lo, hi in rng) else None
+    return f"{lo_u}-{hi_u} yrs fit" if any(lo <= hi_u + 2 and hi >= lo_u - 1 for lo, hi in rng) else None
 
 
 def match(job, u, regs):
     lo, hi = u["exp"]
-    if hi <= 5 and SENIOR.search(job["title"]):
+    if hi <= 7 and SENIOR_HARD.search(job["title"]):
+        return None
+    if hi <= 3 and SENIOR_SOFT.search(job["title"]):
         return None
     if lo >= 1 and JUNIOR.search(job["title"]):
         return None
@@ -213,7 +251,7 @@ def main():
         users = api("/api/users")
     if not users:
         print("no active users"); return
-    jobs = collect()
+    jobs = collect(users)
     now = datetime.now(timezone.utc)
     fresh = [j for j in jobs if j["date"] and now - j["date"] <= timedelta(days=WINDOW_DAYS)]
     print(f"fetched {len(jobs)} live postings, {len(fresh)} posted in last {WINDOW_DAYS} days, {len(users)} active users")
