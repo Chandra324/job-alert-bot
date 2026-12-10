@@ -444,7 +444,7 @@ export default {
       if (!(await safeEqual(req.headers.get("authorization"), `Bearer ${env.API_SECRET}`))) return new Response("forbidden", { status: 403 });
       if (url.pathname === "/api/users" && req.method === "GET") {
         const { results } = await env.DB.prepare("SELECT chat,skills,exp_lo,exp_hi,locs,sent FROM users WHERE ready=1 AND paused=0 AND status='approved' AND (expires=0 OR expires>?)").bind(Date.now()).all();
-        return Response.json(results.map((r) => ({ chat: r.chat, skills: JSON.parse(r.skills), exp: [r.exp_lo, r.exp_hi], locs: JSON.parse(r.locs), sent: JSON.parse(r.sent) })));
+        return Response.json(results.map((r) => ({ chat: r.chat, owner: String(r.chat) === String(env.OWNER_CHAT_ID), skills: JSON.parse(r.skills), exp: [r.exp_lo, r.exp_hi], locs: JSON.parse(r.locs), sent: JSON.parse(r.sent) })));
       }
       if (url.pathname === "/api/sent" && req.method === "POST") {
         const body = await req.json(); const stmts = [];

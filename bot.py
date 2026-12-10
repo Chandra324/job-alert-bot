@@ -52,6 +52,23 @@ SKILL_ALIAS = {
 }
 
 
+# Admin-only categories: shown with a tag to the owner, hidden from everyone else.
+IMMEDIATE = re.compile(r"(immediate(ly)?[\s-]*(joiner|joiners|joining|join|start|availability)|join(ing)?\s+immediately|urgent(ly)?\s*(hiring|requirement|opening|need)|"
+                       r"(0|15)\s*(-|to)?\s*(15|30)?\s*days?\s*(notice|joiner)|notice period[^.]{0,25}(immediate|15 days|serving)|walk[\s-]?in)", re.I)
+CLIENT = re.compile(r"(our client|client of|on behalf of|for (a|an|one of our)\s+(leading\s+|reputed\s+|top\s+)?(\w+\s+)?client|"
+                    r"(c2h|contract[\s-]to[\s-]hire|third[\s-]party payroll|permanent placement|payroll)|(staffing|recruitment|placement) (firm|agency|partner))", re.I)
+CONSULT_CO = re.compile(r"(consult|staffing|recruit|manpower|placement|talent|hr services|human resource|resourcing)", re.I)
+
+
+def admin_tags(j):
+    tags = []
+    if IMMEDIATE.search(j["title"] + " " + j["desc"]):
+        tags.append("⚡ Immediate joiner")
+    if CLIENT.search(j["desc"]) or CONSULT_CO.search(j["company"]):
+        tags.append("🏢 Client / consultancy opening")
+    return tags
+
+
 def skill_re(skill):
     alts = SKILL_ALIAS.get(skill, [skill])
     return re.compile(r"(?<![a-z0-9+#])(" + "|".join(re.escape(a) for a in alts) + r")(?![a-z0-9+#])", re.I)
@@ -291,10 +308,11 @@ def ago(d):
     return f"{m}m ago" if m < 60 else f"{m // 60}h ago" if m < 48 * 60 else f"{m // 1440}d ago"
 
 
-def fmt(j, fit, hits):
+def fmt(j, fit, hits, tags=()):
     nl = chr(10)
     hot = "🔥 NEW · " if (datetime.now(timezone.utc) - j["date"]) < timedelta(hours=3) else ""
-    return (f'{hot}<b>{html.escape(j["title"])}</b>{nl}🏢 {html.escape(j["company"].replace("-", " ").title())}{nl}'
+    tag = (" · ".join(tags) + nl) if tags else ""
+    return (f'{tag}{hot}<b>{html.escape(j["title"])}</b>{nl}🏢 {html.escape(j["company"].replace("-", " ").title())}{nl}'
             f'📍 {html.escape(j["loc"] or "see posting")}{nl}🧰 Matches: {html.escape(", ".join(hits[:6]))}{nl}'
             f'⏱ Experience: {fit} | Posted {ago(j["date"])}')
 
@@ -321,16 +339,20 @@ def main():
             if jid(j["id"]) in sent:
                 continue
             m = match(j, u, regs)
-            if m:
-                todo.append((m[2], j["date"], j, m[0], m[1]))
+            if not m:
+                continue
+            tags = admin_tags(j)
+            if tags and not u.get("owner"):
+                continue                      # consultancy / client / immediate-joiner posts are admin-only
+            todo.append((m[2] + (100 if tags else 0), j["date"], j, m[0], m[1], tags))
         todo.sort(key=lambda x: (x[1], x[0]), reverse=True)     # newest first (be early to apply), then best skill match
         if not todo:
             continue
         add = []
         if len(todo) > MAX_PER_RUN:
             tg_send(u["chat"], f"<b>{len(todo)} new jobs match your profile</b> - sending the {MAX_PER_RUN} best now, the rest in the next run.")
-        for _, _, j, fit, hits in todo[:MAX_PER_RUN]:
-            if not tg_send(u["chat"], fmt(j, fit, hits), j["url"]):
+        for _, _, j, fit, hits, tags in todo[:MAX_PER_RUN]:
+            if not tg_send(u["chat"], fmt(j, fit, hits, tags), j["url"]):
                 blocked.append(u["chat"]); break
             add.append(jid(j["id"])); time.sleep(1.1)
         if add:
