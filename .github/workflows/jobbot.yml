@@ -1,7 +1,7 @@
 name: job-bot
 on:
   schedule:
-    - cron: "*/30 * * * *"      # backup only; the Cloudflare timer starts runs every 30 min
+    - cron: "*/15 * * * *"      # backup only; the Cloudflare timer starts runs every 15 min
   workflow_dispatch: {}
 permissions:
   contents: read
