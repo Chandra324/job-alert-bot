@@ -90,20 +90,40 @@ def tg_send(chat, text, url=None):
         body["reply_markup"] = {"inline_keyboard": [[{"text": "🔗 Apply / View job", "url": url}]]}
     req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=json.dumps(body).encode(),
                                  headers={"content-type": "application/json"})
-    try:
-        urllib.request.urlopen(req, timeout=20).read()
-        return True
-    except urllib.error.HTTPError as e:
-        if e.code in (400, 403):
-            return False
-        raise
+    for attempt in range(4):                       # transient network errors must not crash the run
+        try:
+            urllib.request.urlopen(req, timeout=20).read()
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 403):
+                return False                       # bad message or user blocked the bot
+            wait = 5 if e.code == 429 else 2 ** attempt
+            if e.code == 429:
+                try:
+                    wait = min(int(json.loads(e.read()).get("parameters", {}).get("retry_after", 5)), 30)
+                except Exception:
+                    pass
+            if e.code != 429 and e.code < 500:
+                print(f"telegram HTTP {e.code}", file=sys.stderr)
+                return None
+            time.sleep(wait)
+        except (urllib.error.URLError, OSError) as e:
+            print(f"telegram network error ({type(e).__name__}), retry {attempt + 1}", file=sys.stderr)
+            time.sleep(2 ** attempt)
+    return None                                     # still failing: caller stops this user and saves progress
 
 
 def api(path, body=None):
-    req = urllib.request.Request(WORKER + path, headers={"authorization": f"Bearer {API_SECRET}", "content-type": "application/json",
-                                                          "user-agent": UA["User-Agent"]},
-                                 data=json.dumps(body).encode() if body is not None else None)
-    return json.loads(urllib.request.urlopen(req, timeout=30).read())
+    for attempt in range(4):
+        req = urllib.request.Request(WORKER + path, headers={"authorization": f"Bearer {API_SECRET}", "content-type": "application/json",
+                                                              "user-agent": UA["User-Agent"]},
+                                     data=json.dumps(body).encode() if body is not None else None)
+        try:
+            return json.loads(urllib.request.urlopen(req, timeout=30).read())
+        except (urllib.error.URLError, OSError):
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
 
 
 def jid(job_id):
@@ -366,7 +386,6 @@ def main():
     now = datetime.now(timezone.utc)
     fresh = [j for j in jobs if j["date"] and now - j["date"] <= timedelta(days=WINDOW_DAYS)]
     print(f"fetched {len(jobs)} live postings, {len(fresh)} posted in last {WINDOW_DAYS} days, {len(users)} active users")
-    updates, blocked = [], []
     for u in users:
         regs = {s: skill_re(s) for s in u["skills"]}
         sent = set(u["sent"])
@@ -396,15 +415,20 @@ def main():
         add = []
         if len(todo) > MAX_PER_RUN:
             tg_send(u["chat"], f"<b>{len(todo)} new jobs match your profile</b> - sending the {MAX_PER_RUN} best now, the rest in the next run.")
+        ublocked = []
         for _, _, j, fit, hits, tags in todo[:MAX_PER_RUN]:
-            if not tg_send(u["chat"], fmt(j, fit, hits, tags), j["url"]):
-                blocked.append(u["chat"]); break
+            ok = tg_send(u["chat"], fmt(j, fit, hits, tags), j["url"])
+            if ok is False:
+                ublocked.append(u["chat"]); break
+            if ok is None:
+                break                              # temporary Telegram problem: keep what was sent, retry the rest next run
             add.append(jid(j["id"])); add.extend(extra.get(jid(j["id"]), [])); time.sleep(1.1)
-        if add:
-            updates.append({"chat": u["chat"], "add": add})
         print(f"  user ...{str(u['chat'])[-2:]}: {len(todo)} matches, sent {len(add)}")
-    if not DRY and (updates or blocked):
-        api("/api/sent", {"updates": updates, "blocked": blocked})
+        if not DRY and (add or ublocked):          # save after every user so a later failure never causes repeats
+            try:
+                api("/api/sent", {"updates": [{"chat": u["chat"], "add": add}] if add else [], "blocked": ublocked})
+            except Exception as e:
+                print(f"could not save sent state for user ...{str(u['chat'])[-2:]}: {type(e).__name__}", file=sys.stderr)
 
 
 if __name__ == "__main__":
