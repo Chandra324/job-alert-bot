@@ -24,6 +24,9 @@ ADZUNA_ID = os.environ.get("ADZUNA_APP_ID", "")          # optional: Adzuna Indi
 ADZUNA_KEY = os.environ.get("ADZUNA_APP_KEY", "")
 ADZUNA_EVERY_MIN = int(os.environ.get("ADZUNA_EVERY_MIN", "120"))   # free tier is quota-limited; the job runs every 5 min
 ADZUNA_MAX_QUERIES = 10
+JSEARCH_KEY = os.environ.get("JSEARCH_API_KEY", "")      # optional (RapidAPI): Google-for-Jobs data incl. LinkedIn/Indeed/Naukri listings
+JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tier is ~200 requests/month
+JSEARCH_MAX_QUERIES = 3
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 MAX_PER_RUN = 10          # messages per user per run
 WINDOW_DAYS = 7           # only roles posted within this many days (already-sent jobs are never repeated)
@@ -149,6 +152,29 @@ def fetch_sr(slug):
             break
 
 
+def jsearch_due():
+    return bool(JSEARCH_KEY) and (DRY or (int(time.time() // 60) % JSEARCH_EVERY_MIN) < 10)
+
+
+def fetch_jsearch(skills):
+    for sk in skills[:JSEARCH_MAX_QUERIES]:
+        qs = up.urlencode({"query": f"{sk} developer in India", "page": 1, "num_pages": 1, "country": "in", "date_posted": "3days"})
+        req = urllib.request.Request(f"https://jsearch.p.rapidapi.com/search?{qs}",
+                                     headers={"X-RapidAPI-Key": JSEARCH_KEY, "X-RapidAPI-Host": "jsearch.p.rapidapi.com", **UA})
+        try:
+            data = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        except Exception as e:
+            print(f"jsearch failed for '{sk}': {type(e).__name__}", file=sys.stderr)
+            continue
+        for j in data.get("data", []):
+            ctry = "India" if (j.get("job_country") or "").upper() == "IN" else j.get("job_country")
+            loc = ", ".join(x for x in (j.get("job_city"), j.get("job_state"), ctry) if x and x != "null")
+            yield dict(id=f"js:{j['job_id']}", company=j.get("employer_name") or "Unknown", title=clean(j.get("job_title")),
+                       url=j.get("job_apply_link", ""), loc=loc or ("Remote" if j.get("job_is_remote") else "India"),
+                       date=parse_dt(j.get("job_posted_at_datetime_utc")), desc=f"{clean(j.get('job_description'))[:3000]} {sk}")
+        time.sleep(0.5)
+
+
 def adzuna_due():
     if not (ADZUNA_ID and ADZUNA_KEY):
         return False
@@ -197,6 +223,13 @@ def collect(users=()):
         for j in fetch_adzuna(skills):
             out.setdefault(j["id"], j)
         print(f"adzuna: +{len(out) - n0} postings from {min(len(skills), ADZUNA_MAX_QUERIES)} skill searches")
+    if jsearch_due():
+        skills = list(dict.fromkeys(s for u in users for s in u["skills"]))
+        n0 = len(out)
+        for j in fetch_jsearch(skills):
+            if j["date"]:
+                out.setdefault(j["id"], j)
+        print(f"jsearch: +{len(out) - n0} postings from {min(len(skills), JSEARCH_MAX_QUERIES)} skill searches")
     return list(out.values())
 
 
