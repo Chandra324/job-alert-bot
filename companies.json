@@ -87,7 +87,12 @@
   "tcs",
   "agoda",
   "mcafee",
-  "sumologic"
+  "sumologic",
+  "zenoti",
+  "highradius",
+  "coursera",
+  "zinnov",
+  "careem"
  ],
  "lv": [
   "freshworks",
@@ -99,7 +104,8 @@
   "porter",
   "hevodata",
   "sonarsource",
-  "docusign"
+  "docusign",
+  "fampay"
  ],
  "ab": [
   "navi",
@@ -137,6 +143,14 @@
   "tekion",
   "lightspeed",
   "handshake",
-  "hex"
+  "hex",
+  "supabase"
+ ],
+ "sr": [
+  "BoschGroup",
+  "Freshworks",
+  "Sutherland",
+  "Experian",
+  "NielsenIQ"
  ]
 }

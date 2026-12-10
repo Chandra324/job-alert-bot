@@ -14,6 +14,7 @@ import urllib.parse as up, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # emoji-safe on Windows consoles
 BASE = Path(__file__).parent
 DRY = "--dry" in sys.argv
 TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
@@ -127,6 +128,27 @@ def fetch_ab(slug):
                    date=parse_dt(j.get("publishedAt")), desc=j.get("descriptionPlain", ""))
 
 
+def fetch_sr(slug):
+    """SmartRecruiters: India postings released within the window; full text is fetched only for those (accurate skill/years match)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    for off in (0, 100, 200):
+        page = json.loads(get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?limit=100&offset={off}&country=in&releasedAfter={since}"))
+        for p in page.get("content", []):
+            try:
+                d = json.loads(get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{p['id']}"))
+            except Exception:
+                continue
+            if d.get("active") is False:
+                continue
+            secs = (d.get("jobAd") or {}).get("sections") or {}
+            text = " ".join(clean((secs.get(k) or {}).get("text")) for k in ("jobDescription", "qualifications"))
+            yield dict(id=f"sr:{slug}:{p['id']}", company=(p.get("company") or {}).get("name") or slug, title=p["name"],
+                       url=d.get("postingUrl") or d.get("applyUrl", ""), loc=(p.get("location") or {}).get("fullLocation", "India"),
+                       date=parse_dt(p.get("releasedDate")), desc=text)
+        if len(page.get("content", [])) < 100:
+            break
+
+
 def adzuna_due():
     if not (ADZUNA_ID and ADZUNA_KEY):
         return False
@@ -155,7 +177,8 @@ def fetch_adzuna(skills):
 def collect(users=()):
     comps = json.loads((BASE / "companies.json").read_text())
     tasks = [(fetch_gh, s) for s in comps.get("gh", [])] + [(fetch_lv, s) for s in comps.get("lv", [])] + \
-            [(fetch_ab, s) for s in comps.get("ab", [])]
+            [(fetch_ab, s) for s in comps.get("ab", [])] + \
+            [(fetch_sr, s) for s in comps.get("sr", [])]
 
     def run(t):
         try:
@@ -231,13 +254,14 @@ def match(job, u, regs):
 
 
 def ago(d):
-    h = (datetime.now(timezone.utc) - d).total_seconds() / 3600
-    return f"{max(int(h), 0)}h ago" if h < 48 else f"{int(h // 24)}d ago"
+    m = max(int((datetime.now(timezone.utc) - d).total_seconds() / 60), 0)
+    return f"{m}m ago" if m < 60 else f"{m // 60}h ago" if m < 48 * 60 else f"{m // 1440}d ago"
 
 
 def fmt(j, fit, hits):
     nl = chr(10)
-    return (f'<b>{html.escape(j["title"])}</b>{nl}🏢 {html.escape(j["company"].replace("-", " ").title())}{nl}'
+    hot = "🔥 NEW · " if (datetime.now(timezone.utc) - j["date"]) < timedelta(hours=3) else ""
+    return (f'{hot}<b>{html.escape(j["title"])}</b>{nl}🏢 {html.escape(j["company"].replace("-", " ").title())}{nl}'
             f'📍 {html.escape(j["loc"] or "see posting")}{nl}🧰 Matches: {html.escape(", ".join(hits[:6]))}{nl}'
             f'⏱ Experience: {fit} | Posted {ago(j["date"])}')
 
@@ -266,7 +290,7 @@ def main():
             m = match(j, u, regs)
             if m:
                 todo.append((m[2], j["date"], j, m[0], m[1]))
-        todo.sort(key=lambda x: (x[0], x[1]), reverse=True)     # best skill match first, then newest
+        todo.sort(key=lambda x: (x[1], x[0]), reverse=True)     # newest first (be early to apply), then best skill match
         if not todo:
             continue
         add = []
