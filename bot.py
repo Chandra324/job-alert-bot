@@ -27,6 +27,7 @@ ADZUNA_MAX_QUERIES = 10
 JSEARCH_KEY = os.environ.get("JSEARCH_API_KEY", "")      # optional (RapidAPI): Google-for-Jobs data incl. LinkedIn/Indeed/Naukri listings
 JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tier is ~200 requests/month
 JSEARCH_MAX_QUERIES = 3
+WORKABLE_MAX_QUERIES = 8      # skills searched per run on Workable (no key, no quota)
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 MAX_PER_RUN = 10          # messages per user per run
 WINDOW_DAYS = 7           # only roles posted within this many days (already-sent jobs are never repeated)
@@ -34,6 +35,7 @@ WINDOW_DAYS = 7           # only roles posted within this many days (already-sen
 SENIOR_HARD = re.compile(r"\b(staff|lead|principal|architect|manager|head|director|vp|distinguished)\b", re.I)
 SENIOR_SOFT = re.compile(r"\b(senior|sr\.?)\b", re.I)    # allowed for profiles with 4+ years
 JUNIOR = re.compile(r"\b(intern|internship|trainee|fresher|junior|jr\.?|graduate|new grad|apprentice)\b", re.I)
+TECHY = re.compile(r"(engineer|developer|programmer|\bsde\b|devops|\bsre\b|architect|\bdata\b|scientist|\bqa\b|sdet|tester|\bml\b|\bai\b|full[\s-]?stack|backend|front[\s-]?end|software|platform|cloud)", re.I)
 GENERIC = re.compile(r"(software (engineer|developer)|\bsde\b|programmer|backend|back-end|full[\s-]?stack)", re.I)
 INDIA = re.compile(r"\b(india|bengaluru|bangalore|hyderabad|pune|chennai|mumbai|delhi|gurgaon|gurugram|noida|kolkata|ahmedabad|kochi|jaipur|indore|coimbatore|thiruvananthapuram|chandigarh)\b", re.I)
 LOC_ALIAS = {"delhi ncr": ["delhi", "gurgaon", "gurugram", "noida", "faridabad", "ghaziabad"],
@@ -54,9 +56,9 @@ SKILL_ALIAS = {
 
 # Admin-only categories: shown with a tag to the owner, hidden from everyone else.
 IMMEDIATE = re.compile(r"(immediate(ly)?[\s-]*(joiner|joiners|joining|join|start|availability)|join(ing)?\s+immediately|urgent(ly)?\s*(hiring|requirement|opening|need)|"
-                       r"(0|15)\s*(-|to)?\s*(15|30)?\s*days?\s*(notice|joiner)|notice period[^.]{0,25}(immediate|15 days|serving)|walk[\s-]?in)", re.I)
+                       r"\b(0|15)\s*(-|to)?\s*(15|30)?\s*days?\s*(notice|joiner)|notice period[^.]{0,25}(immediate|15 days|serving)|walk[\s-]?in)", re.I)
 CLIENT = re.compile(r"(our client|client of|on behalf of|for (a|an|one of our)\s+(leading\s+|reputed\s+|top\s+)?(\w+\s+)?client|"
-                    r"(c2h|contract[\s-]to[\s-]hire|third[\s-]party payroll|permanent placement|payroll)|(staffing|recruitment|placement) (firm|agency|partner))", re.I)
+                    r"\b(c2h|contract[\s-]to[\s-]hire|third[\s-]party payroll|permanent placement|payroll)\b|(staffing|recruitment|placement) (firm|agency|partner))", re.I)
 CONSULT_CO = re.compile(r"(consult|staffing|recruit|manpower|placement|talent|hr services|human resource|resourcing)", re.I)
 
 
@@ -169,6 +171,31 @@ def fetch_sr(slug):
             break
 
 
+def fetch_workable(skills):
+    """Workable's public job board search: thousands of small/mid companies, India only, full descriptions, no key needed."""
+    for sk in skills[:WORKABLE_MAX_QUERIES]:
+        token = ""
+        for _ in range(3):                                   # up to 3 pages (~60 newest jobs) per skill
+            qs = up.urlencode({"query": sk, "location": "India", "day_range": WINDOW_DAYS, **({"pageToken": token} if token else {})})
+            try:
+                data = json.loads(get(f"https://jobs.workable.com/api/v1/jobs?{qs}"))
+            except Exception as e:
+                print(f"workable failed for '{sk}': {type(e).__name__}", file=sys.stderr)
+                break
+            for j in data.get("jobs", []):
+                if j.get("state") not in (None, "published"):
+                    continue
+                locs = j.get("locations") or []
+                loc = ", ".join(locs) if locs else ", ".join(x for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("countryName")) if x)
+                yield dict(id=f"wk:{j['id']}", company=(j.get("company") or {}).get("title") or "Unknown", title=clean(j.get("title")),
+                           url=j.get("url", ""), loc=loc or "India", date=parse_dt(j.get("created")),
+                           desc=clean((j.get("description") or "") + " " + (j.get("requirementsSection") or "")))
+            token = data.get("nextPageToken") or ""
+            if not token or len(data.get("jobs", [])) < 10:
+                break
+            time.sleep(0.3)
+
+
 def jsearch_due():
     return bool(JSEARCH_KEY) and (DRY or (int(time.time() // 60) % JSEARCH_EVERY_MIN) < 10)
 
@@ -240,6 +267,13 @@ def collect(users=()):
         for j in fetch_adzuna(skills):
             out.setdefault(j["id"], j)
         print(f"adzuna: +{len(out) - n0} postings from {min(len(skills), ADZUNA_MAX_QUERIES)} skill searches")
+    skills_all = list(dict.fromkeys(s for u in users for s in u["skills"]))
+    if skills_all:
+        n0 = len(out)
+        for j in fetch_workable(skills_all):
+            if j["date"]:
+                out.setdefault(j["id"], j)
+        print(f"workable: +{len(out) - n0} small/mid-company postings from {min(len(skills_all), WORKABLE_MAX_QUERIES)} skill searches")
     if jsearch_due():
         skills = list(dict.fromkeys(s for u in users for s in u["skills"]))
         n0 = len(out)
@@ -294,7 +328,9 @@ def match(job, u, regs):
         return None
     t_hits = [s for s, r in regs.items() if r.search(job["title"])]
     d_hits = [s for s, r in regs.items() if r.search(job["desc"])]
-    if not (t_hits or len(d_hits) >= 2 or (GENERIC.search(job["title"]) and d_hits)):
+    primary = list(regs)[:2]                       # the skills the user listed first = their core stack
+    core = any(p in d_hits for p in primary)
+    if not (t_hits or (len(d_hits) >= 2 and core and TECHY.search(job["title"])) or (GENERIC.search(job["title"]) and core)):
         return None
     fit = years_fit(job["desc"] + " " + job["title"], lo, hi)
     if fit is None:
@@ -345,6 +381,15 @@ def main():
             if tags and not u.get("owner"):
                 continue                      # consultancy / client / immediate-joiner posts are admin-only
             todo.append((m[2] + (100 if tags else 0), j["date"], j, m[0], m[1], tags))
+        grouped, dup_ids = {}, {}
+        for item in todo:                              # one alert per company+title (boards list the same role once per city)
+            k = (item[2]["company"].lower().strip(), item[2]["title"].lower().strip())
+            if k in grouped:
+                dup_ids[k].append(jid(item[2]["id"]))
+            else:
+                grouped[k] = item; dup_ids[k] = []
+        todo = list(grouped.values())
+        extra = {jid(it[2]["id"]): dup_ids[k] for k, it in grouped.items()}      # variants to mark as sent too
         todo.sort(key=lambda x: (x[1], x[0]), reverse=True)     # newest first (be early to apply), then best skill match
         if not todo:
             continue
@@ -354,7 +399,7 @@ def main():
         for _, _, j, fit, hits, tags in todo[:MAX_PER_RUN]:
             if not tg_send(u["chat"], fmt(j, fit, hits, tags), j["url"]):
                 blocked.append(u["chat"]); break
-            add.append(jid(j["id"])); time.sleep(1.1)
+            add.append(jid(j["id"])); add.extend(extra.get(jid(j["id"]), [])); time.sleep(1.1)
         if add:
             updates.append({"chat": u["chat"], "add": add})
         print(f"  user ...{str(u['chat'])[-2:]}: {len(todo)} matches, sent {len(add)}")
