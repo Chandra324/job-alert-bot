@@ -29,7 +29,7 @@ JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tie
 JSEARCH_MAX_QUERIES = 3
 WORKABLE_MAX_QUERIES = 14     # searches per run on Workable (no key, no quota)
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
-MAX_PER_RUN = 10          # messages per user per run
+MAX_PER_RUN = 20          # messages per user per run
 WINDOW_DAYS = 7           # only roles posted within this many days (already-sent jobs are never repeated)
 
 # ---------------- rules: every word list lives in rules.json (edit it, no code change needed) ----------------
