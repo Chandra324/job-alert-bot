@@ -44,6 +44,36 @@ class Accuracy(unittest.TestCase):
         self.ok("Java Developer", "We have been in business for 20 years. Over the last 15 years we grew. 3+ years of experience in Java.")
         self.no("experience", "Java Developer", "Minimum 8 years of experience in Java development")
 
+    def test_minimum_years_gets_no_tolerance(self):
+        # Ajaib case: "Minimum 6 years" must not reach a 3-4 year profile
+        self.no("experience", "Java Developer", "Minimum 6 years of experience in Java development. Spring Boot.")
+        self.no("experience", "Java Developer", "At least 6 years of hands-on experience in Java. Spring Boot.")
+        self.no("experience", "Java Developer", "Java Spring Boot. 6+ years of experience.")           # 2 above the range, still too far
+        self.ok("Java Developer", "Java Spring Boot. 5+ years of experience preferred.")             # 1 above, soft wording: allowed
+        self.ok("Java Developer", "Minimum 4 years of experience in Java. Spring Boot.")             # exactly the top of the range
+
+    def test_experience_matrix(self):
+        """posting wording -> does a 3-4 year profile get it?"""
+        reject = ["Minimum 6 years of experience", "At least 5 years of hands-on experience", "6+ years of experience", "0-2 years of experience",
+                  "0-1 years experience", "8-10 years of experience", "10+ years experience required", "six years of experience required",
+                  "Minimum six years of experience", "Must have 5+ years of experience; 2-3 years with Kafka"]
+        accept = ["5+ years of experience preferred", "3-5 years of experience", "2-4 years of relevant experience", "1-3 years of experience",
+                  "2-3 years of experience", "Minimum 4 years of experience", "Experience: 4 years", "4 yrs experience in backend", "three to five years of experience",
+                  "Experience: 3 - 6 yrs", "We are a 15 year old company. 3+ years of experience in Java", "No experience stated here"]
+        for t in reject:
+            self.assertIsNone(bot.years_fit(t, 3, 4), t)
+        for t in accept:
+            self.assertIsNotNone(bot.years_fit(t, 3, 4), t)
+
+    def test_audit_findings_from_live_postings(self):
+        # Sutherland: "Min. 1 yrs to max of 2 yrs" is a junior role -> not for 3-4 years
+        self.no("experience", "Java Developer", "Java Spring Boot. Experience Min. 1 yrs to max of 2 yrs experience in Software development")
+        # Senior title + 5+ years is beyond a 3-4 year profile (no tolerance for Senior titles)
+        self.no("experience", "Senior Java Developer", "Java Spring Boot. 5+ years of professional software experience")
+        # the alert tells what the POSTING asks, not just the user's range
+        r, _ = ev("Java Developer", "Java Spring Boot. Experience: 4-6 Years"); self.assertEqual(r[0], "asks 4-6 yrs (you: 3-4)")
+        r, _ = ev("Java Developer", "Java Spring Boot. 3+ years of experience"); self.assertEqual(r[0], "asks 3+ yrs (you: 3-4)")
+
     def test_location(self):
         self.no("location", "Java Developer", loc="Austin, USA")
         self.ok("Java Developer", loc="Remote - India")
@@ -95,6 +125,19 @@ class Dynamic(unittest.TestCase):
             self.assertIn(bit, t)
         regs = {s: bot.skill_re(s) for s in JAVA["skills"]}
         self.assertEqual(bot.also_asks(dict(desc="We use Kafka, Kafka and java"), regs), ["kafka"])      # own skills are never listed
+
+
+class NoRepeats(unittest.TestCase):
+    def test_same_role_from_two_sources_is_one_job(self):
+        a = dict(id="gh:mongodb:123", company="mongodb", title="Application Engineer")
+        b = dict(id="wk:999", company="MongoDB, Inc.".replace(", Inc.", ""), title="Application  engineer")
+        self.assertEqual(bot.ckey(a), bot.ckey(b))                                   # different ids, same role -> same key
+        self.assertNotEqual(bot.ckey(a), bot.ckey(dict(id="x", company="mongodb", title="Senior Application Engineer")))
+
+    def test_sent_state_survives_profile_edits(self):
+        src = open(bot.BASE / "worker" / "worker.js", encoding="utf-8").read()
+        self.assertNotIn('u.sent = "[]"', src)                                       # editing skills/exp/locations never wipes history
+        self.assertNotIn("sent=excluded.sent", src)                                  # profile saves never overwrite it with a stale copy
 
 
 if __name__ == "__main__":

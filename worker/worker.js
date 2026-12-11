@@ -78,7 +78,7 @@ async function saveUser(env, u) {
     `INSERT INTO users(chat,name,username,skills,exp_lo,exp_hi,locs,step,ready,paused,sent,status,expires,reminded,requested,updated)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(chat) DO UPDATE SET name=excluded.name,username=excluded.username,skills=excluded.skills,exp_lo=excluded.exp_lo,
-     exp_hi=excluded.exp_hi,locs=excluded.locs,step=excluded.step,ready=excluded.ready,paused=excluded.paused,sent=excluded.sent,
+     exp_hi=excluded.exp_hi,locs=excluded.locs,step=excluded.step,ready=excluded.ready,paused=excluded.paused,
      status=excluded.status,expires=excluded.expires,reminded=excluded.reminded,requested=excluded.requested,updated=excluded.updated`
   ).bind(u.chat, u.name || "", u.username || "", JSON.stringify(u.skills), u.exp_lo, u.exp_hi, JSON.stringify(u.locs),
     u.step, u.ready ? 1 : 0, u.paused ? 1 : 0, u.sent || "[]", u.status || "pending", u.expires || 0, u.reminded || 0, u.requested || 0, Date.now()).run();
@@ -158,11 +158,11 @@ function parseExp(s) {
 }
 async function completeSetup(env, u, chat, msgId) {      // 2-tap setup: location defaults to India + Remote
   if (!u.locs.length) u.locs = ["india", "remote"];
-  u.ready = 1; u.step = "done"; u.paused = 0; u.sent = "[]"; await saveUser(env, u);
+  u.ready = 1; u.step = "done"; u.paused = 0; await saveUser(env, u);
   await show(env, u, chat, msgId, "menu");
   return say(env, chat, SAMPLE, bottomKb(chat === ownerId(env)));
 }
-function finishEdit(u, nextStep) { if (u.ready) { u.step = "done"; u.sent = "[]"; return "menu"; } u.step = nextStep; return nextStep; }
+function finishEdit(u, nextStep) { if (u.ready) { u.step = "done"; return "menu"; } u.step = nextStep; return nextStep; }
 
 // ---------- ACCESS CONTROL ----------
 const durKb = (id, extra) => ({
@@ -312,9 +312,9 @@ async function onMessage(env, m) {
     await say(env, chat, "👋 <b>Welcome!</b>\nI'll send you <b>new, live job openings</b> that match you - straight from company career pages.\n\nSetup takes under a minute.");
     return show(env, u, chat, null, "role");
   }
-  if (cmd === "/skills" && arg) { u.skills = parseList(arg); u.step = u.ready ? "done" : "exp"; u.sent = "[]"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "exp"); }
-  if (cmd === "/exp" && arg) { const r = parseExp(arg); if (!r) return say(env, chat, "Example: /exp 3-4"); [u.exp_lo, u.exp_hi] = r; u.sent = "[]"; await saveUser(env, u); return u.ready ? show(env, u, chat, null, "menu") : u.skills.length ? completeSetup(env, u, chat, null) : show(env, u, chat, null, "role"); }
-  if ((cmd === "/location" || cmd === "/locations") && arg) { u.locs = parseList(arg, 10); u.ready = u.skills.length ? 1 : 0; u.step = u.ready ? "done" : "skills"; u.sent = "[]"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "skills"); }
+  if (cmd === "/skills" && arg) { u.skills = parseList(arg); u.step = u.ready ? "done" : "exp"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "exp"); }
+  if (cmd === "/exp" && arg) { const r = parseExp(arg); if (!r) return say(env, chat, "Example: /exp 3-4"); [u.exp_lo, u.exp_hi] = r; await saveUser(env, u); return u.ready ? show(env, u, chat, null, "menu") : u.skills.length ? completeSetup(env, u, chat, null) : show(env, u, chat, null, "role"); }
+  if ((cmd === "/location" || cmd === "/locations") && arg) { u.locs = parseList(arg, 10); u.ready = u.skills.length ? 1 : 0; u.step = u.ready ? "done" : "skills"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "skills"); }
   if (cmd === "/pause") { u.paused = 1; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
   if (cmd === "/resume") { u.paused = 0; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
 
@@ -322,7 +322,7 @@ async function onMessage(env, m) {
   if (u.step === "await_exp") {
     const r = parseExp(text); if (!r) return say(env, chat, "Please type like <b>3-4</b> or <b>2</b>.");
     [u.exp_lo, u.exp_hi] = r;
-    if (u.ready) { u.step = "done"; u.sent = "[]"; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
+    if (u.ready) { u.step = "done"; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
     return completeSetup(env, u, chat, null);
   }
   if (u.step === "await_loc") { u.locs = [...new Set([...u.locs, ...parseList(text, 10)])].slice(0, 12); u.step = "loc"; await saveUser(env, u); return show(env, u, chat, null, "loc"); }
@@ -369,11 +369,11 @@ async function onCallback(env, q) {
     if (val === "_type") { u.step = "await_exp"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type your experience in years, e.g. <b>3-4</b> or <b>2</b>"); }
     const r = parseExp(val); if (!r) return ack("Invalid range", true);
     [u.exp_lo, u.exp_hi] = r; await ack();
-    if (u.ready) { u.step = "done"; u.sent = "[]"; await saveUser(env, u); return show(env, u, chat, msgId, "menu"); }
+    if (u.ready) { u.step = "done"; await saveUser(env, u); return show(env, u, chat, msgId, "menu"); }
     return completeSetup(env, u, chat, msgId);
   }
   if (kind === "l") {
-    if (val === "_done") { if (!u.locs.length) return ack("Select at least one location", true); u.ready = 1; u.step = "done"; u.paused = 0; u.sent = "[]"; await saveUser(env, u); await ack("Alerts are ON ✅"); await show(env, u, chat, msgId, "menu"); return say(env, chat, "👇 Use the buttons at the bottom anytime: settings, pause, resume.", bottomKb(isOwner)); }
+    if (val === "_done") { if (!u.locs.length) return ack("Select at least one location", true); u.ready = 1; u.step = "done"; u.paused = 0; await saveUser(env, u); await ack("Alerts are ON ✅"); await show(env, u, chat, msgId, "menu"); return say(env, chat, "👇 Use the buttons at the bottom anytime: settings, pause, resume.", bottomKb(isOwner)); }
     if (val === "_type") { u.step = "await_loc"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type locations separated by commas, e.g. <i>coimbatore, noida</i>"); }
     u.locs = u.locs.includes(val) ? u.locs.filter((x) => x !== val) : [...u.locs, val];
     await saveUser(env, u); await ack(); return show(env, u, chat, msgId, "loc");
@@ -451,7 +451,7 @@ export default {
         for (const up of body.updates || []) {
           const row = await env.DB.prepare("SELECT sent FROM users WHERE chat=?").bind(up.chat).first();
           if (!row) continue;
-          stmts.push(env.DB.prepare("UPDATE users SET sent=? WHERE chat=?").bind(JSON.stringify([...JSON.parse(row.sent), ...up.add].slice(-1500)), up.chat));
+          stmts.push(env.DB.prepare("UPDATE users SET sent=? WHERE chat=?").bind(JSON.stringify([...JSON.parse(row.sent), ...up.add].slice(-3000)), up.chat));
         }
         for (const c of body.blocked || []) stmts.push(env.DB.prepare("UPDATE users SET paused=1 WHERE chat=?").bind(c));
         if (stmts.length) await env.DB.batch(stmts);

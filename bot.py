@@ -168,6 +168,12 @@ def jid(job_id):
     return hashlib.sha1(job_id.encode()).hexdigest()[:8]
 
 
+def ckey(j):
+    """Same role, different source (Greenhouse vs Workable vs Adzuna) -> same key, so it is never sent twice."""
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())
+    return jid(f"k:{norm(j['company'])}|{norm(j['title'])}")
+
+
 # ---------------- sources (live openings only) ----------------
 def clean(t):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(html.unescape(t or "")))).strip()
@@ -559,9 +565,27 @@ _NOT_REQ = re.compile(r"(last|past|over|more than|nearly|almost)\s+\d+\+?\s*year
                       r"in business|since \d{4}|(celebrat|mark)\w*\s+\d+\s*years|\d+\s*years of (growth|innovation|history|excellence)", re.I)
 
 
-def years_fit(text, lo_u, hi_u):
-    """Experience asked by the posting vs the user's range. Only counts 'N years' that sit next to experience wording and
-    ignores company-history phrases ('10 years in business', 'over the last 5 years')."""
+_STRICT = re.compile(r"minimum|at least|must have|must possess|required|mandatory|should have", re.I)
+_NUMWORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12, "fifteen": 15}
+_NW = "|".join(_NUMWORDS)
+_NW_YEARS = re.compile(rf"\b(?:{_NW})\b(?:\s*\+)?(?:\s*(?:-|–|to)\s*(?:(?:{_NW})\b|\d{{1,2}}))?\s*(?:years|yrs|year)\b", re.I)
+
+
+def _digits(text):
+    """'five years' -> '5 years', 'three to five years' -> '3 to 5 years' (only where a year count follows)."""
+    return _NW_YEARS.sub(lambda m: re.sub(rf"\b({_NW})\b", lambda w: str(_NUMWORDS[w.group(1).lower()]), m.group(0), flags=re.I), text)
+
+
+_MINMAX = re.compile(r"\b(?:min(?:imum)?\.?)\s*(\d{1,2})\s*(?:years|yrs|year)?\s*(?:to|-|–)\s*(?:max(?:imum)?\.?)?\s*(?:of\s*)?(\d{1,2})\s*(?:years|yrs|year)\b", re.I)
+
+
+def years_fit(text, lo_u, hi_u, tol=1):
+    """Experience asked by the posting vs the user's range [lo_u, hi_u]. Returns a label of what the POSTING asks, or None to reject.
+    * only counts 'N years' next to experience wording; ignores company history ('10 years in business', 'over the last 5 years')
+    * reads number words ('five years') and 'min 1 yrs to max of 2 yrs'
+    * 'minimum / at least / required' asks get no tolerance above hi_u; other asks may be `tol` years above it
+    * an explicit range ('0-2 years') must reach the user's lower bound, so junior roles are not sent to experienced users"""
+    text = _MINMAX.sub(lambda m: f"{m.group(1)}-{m.group(2)} years of experience", _digits(text))
     rng = []
     for m in re.finditer(r"(\d{1,2})\s*(\+)?\s*(?:(?:-|–|to)\s*(\d{1,2}))?\s*\+?\s*(?:years|yrs|year)", text, re.I):
         win = text[max(0, m.start() - 70): m.end() + 70]
@@ -571,12 +595,16 @@ def years_fit(text, lo_u, hi_u):
         if lo > 20:
             continue
         hi = int(m.group(3)) if m.group(3) else (lo + 10 if m.group(2) or "+" in m.group(0) else lo)
-        rng.append((lo, hi))
+        rng.append((lo, hi, bool(_STRICT.search(text[max(0, m.start() - 40): m.end()])), bool(m.group(3))))
     if not rng:
         return "not stated"
-    if max(lo for lo, _ in rng) > hi_u + 2:      # tolerate asks up to 2 yrs above your range
+    if any(lo > hi_u + (0 if strict else tol) for lo, _, strict, _ in rng):
         return None
-    return f"{lo_u}-{hi_u} yrs fit" if any(lo <= hi_u + 2 and hi >= lo_u - 1 for lo, hi in rng) else None
+    if not any(lo <= hi_u + tol and hi >= (lo_u if is_range else lo_u - 1) for lo, hi, _, is_range in rng):
+        return None
+    lo, hi, _, is_range = max(rng, key=lambda r: r[0])                      # the main requirement = the highest ask
+    asks = f"{lo}-{hi}" if is_range else f"{lo}+" if hi > lo else f"{lo}"
+    return f"asks {asks} yrs (you: {lo_u}-{hi_u})"
 
 
 def evaluate(job, u, regs):
@@ -609,7 +637,7 @@ def evaluate(job, u, regs):
     desc_ok = strong_desc and (GENERIC.search(title) or (TECHY.search(title) and len(d_hits) >= min(3, len(regs))))
     if not (t_hits or desc_ok):
         return None, "weak-skill-match"
-    fit = years_fit(job["desc"] + " " + title, lo, hi)
+    fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= 4 and SENIOR_SOFT.search(title)) else 1)
     if fit is None:
         return None, "experience"
     if fit == "not stated" and hi <= 4 and SENIOR_SOFT.search(title):
@@ -662,7 +690,7 @@ def fmt(j, fit, hits, pct, tags=(), asks=()):
     lines.append(f'🎯 Match {pct}% · {html.escape(", ".join(hits[:6]))}')
     if asks:
         lines.append(f'🧩 Also asks: {html.escape(", ".join(asks))}')
-    lines.append(f'⏱ Experience: {fit} | Posted {ago(j["date"])}')
+    lines.append(f'⏱ Experience: {"not stated in posting" if fit == "not stated" else fit} | Posted {ago(j["date"])}')
     return nl.join(lines)
 
 
@@ -686,7 +714,7 @@ def main():
         todo = []
         why = {}
         for j in fresh:
-            if jid(j["id"]) in sent:
+            if jid(j["id"]) in sent or ckey(j) in sent:
                 why["already-sent"] = why.get("already-sent", 0) + 1
                 continue
             m, reason = evaluate(j, u, regs)
@@ -712,6 +740,7 @@ def main():
         if not todo:
             continue
         add = []
+        n_sent = 0
         if len(todo) > MAX_PER_RUN:
             tg_send(u["chat"], f"<b>{len(todo)} new jobs match your profile</b> - sending the {MAX_PER_RUN} best now, the rest in the next run.")
         ublocked = []
@@ -721,8 +750,8 @@ def main():
                 ublocked.append(u["chat"]); break
             if ok is None:
                 break                              # temporary Telegram problem: keep what was sent, retry the rest next run
-            add.append(jid(j["id"])); add.extend(extra.get(jid(j["id"]), [])); time.sleep(1.1)
-        print(f"  user ...{str(u['chat'])[-2:]}: sent {len(add)}")
+            add.append(jid(j["id"])); add.append(ckey(j)); add.extend(extra.get(jid(j["id"]), [])); n_sent += 1; time.sleep(1.1)
+        print(f"  user ...{str(u['chat'])[-2:]}: sent {n_sent}")
         if not DRY and (add or ublocked):          # save after every user so a later failure never causes repeats
             try:
                 api("/api/sent", {"updates": [{"chat": u["chat"], "add": add}] if add else [], "blocked": ublocked})
