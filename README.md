@@ -21,3 +21,20 @@ Keep the repo PRIVATE.
   protection, parameterised SQL only, all user text HTML-escaped, least-privilege workflow token.
 * Tests: `node worker/test/access.test.mjs` (in-memory, no network).
 Upgrading an old database: `npx wrangler d1 execute jobbot --remote --file=worker/migration_access.sql`.
+
+## Dynamic data (nothing is hardcoded in the code)
+* **rules.json** - every matching word list: seniority/junior words, blocked non-dev roles, tech vocabulary, location groups
+  (country -> cities), skill aliases and country codes for each job source. Edit it and the next run uses it; add a country by
+  adding one entry to `location_groups` + `country_codes`.
+* **Skills** - any skill a user types gets spelling variants generated automatically (spring boot -> springboot, node.js -> nodejs ...).
+  Every user's skills also join the vocabulary used to spot "a different stack" in a title (a Rust user makes "Rust Engineer" a
+  different stack for a Java user).
+* **Searches** - Workable / Adzuna / JSearch queries, countries and cities are built from each user's own skills and locations,
+  spread fairly across users. Remote-only users search globally. SmartRecruiters uses each user's country too.
+* **Companies** - `companies.json` is only the starting list. Each run the bot (1) reads Greenhouse/Lever/Ashby links found in
+  aggregator postings and (2) probes the company names it sees there for a Greenhouse/Lever/Ashby board. New boards are saved in
+  `state/discovered.json` (kept between runs by the Actions cache) and fetched from then on. Names are re-probed after 30 days.
+* **Alerts** - each message shows a match %, work mode (remote/hybrid/on-site), salary when the posting states one, and
+  "Also asks" skills the job wants that are not in the profile.
+* **Logs** - every run prints, per user, how many jobs were rejected and why (location, seniority, weak-skill-match, other-stack ...).
+* Tests: `python test_match.py`

@@ -17,6 +17,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Restore discovered company boards
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: discovered-${{ github.run_id }}
+          restore-keys: discovered-
       - name: Fetch live jobs, match users, send to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

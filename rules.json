@@ -1,0 +1,78 @@
+{
+ "_help": "Edit this file to change matching without touching code. A trailing * means 'any ending' (recruit* matches recruiter, recruiting). Phrases are matched as whole words.",
+
+ "seniority_hard": ["staff", "lead", "principal", "architect", "manager", "head", "director", "vp", "distinguished"],
+ "seniority_soft": ["senior", "sr", "sr."],
+ "junior": ["intern", "internship", "trainee", "fresher", "junior", "jr", "jr.", "graduate", "new grad", "apprentice"],
+ "high_level_titles": ["iii", "iv", "v", "3", "4", "5"],
+
+ "dev_title_words": ["engineer", "developer", "programmer", "sde", "devops", "sre", "architect", "data", "scientist", "qa", "sdet", "tester", "ml", "ai",
+                     "full stack", "fullstack", "full-stack", "backend", "back-end", "frontend", "front-end", "software", "platform", "cloud"],
+ "generic_dev_titles": ["software engineer", "software developer", "sde", "programmer", "backend", "back-end", "full stack", "fullstack", "full-stack"],
+
+ "location_groups": {
+  "india": ["india", "bengaluru", "bangalore", "hyderabad", "pune", "chennai", "mumbai", "delhi", "gurgaon", "gurugram", "noida", "kolkata", "ahmedabad",
+            "kochi", "jaipur", "indore", "coimbatore", "thiruvananthapuram", "chandigarh", "goa", "vadodara", "nagpur", "mysuru", "mysore", "bhubaneswar"],
+  "united kingdom": ["united kingdom", "uk", "london", "manchester", "edinburgh", "birmingham", "bristol", "cambridge", "leeds"],
+  "united states": ["united states", "usa", "us", "new york", "san francisco", "seattle", "austin", "boston", "chicago", "los angeles", "remote - us"],
+  "germany": ["germany", "berlin", "munich", "hamburg", "frankfurt"],
+  "canada": ["canada", "toronto", "vancouver", "montreal", "ottawa"],
+  "singapore": ["singapore"],
+  "uae": ["uae", "united arab emirates", "dubai", "abu dhabi"],
+  "australia": ["australia", "sydney", "melbourne", "brisbane"]
+ },
+ "location_alias": {
+  "delhi ncr": ["delhi", "gurgaon", "gurugram", "noida", "faridabad", "ghaziabad"],
+  "bangalore": ["bangalore", "bengaluru"], "bengaluru": ["bangalore", "bengaluru"],
+  "kochi": ["kochi", "cochin"], "mumbai": ["mumbai", "navi mumbai", "thane", "bombay"],
+  "uk": ["uk", "united kingdom", "england", "london"], "usa": ["united states", "usa", "us"], "us": ["united states", "usa"]
+ },
+ "country_codes": {
+  "india":          {"adzuna": "in", "jsearch": "in", "smartrecruiters": "in", "workable": "India"},
+  "united kingdom": {"adzuna": "gb", "jsearch": "gb", "smartrecruiters": "gb", "workable": "United Kingdom"},
+  "united states":  {"adzuna": "us", "jsearch": "us", "smartrecruiters": "us", "workable": "United States"},
+  "germany":        {"adzuna": "de", "jsearch": "de", "smartrecruiters": "de", "workable": "Germany"},
+  "canada":         {"adzuna": "ca", "jsearch": "ca", "smartrecruiters": "ca", "workable": "Canada"},
+  "singapore":      {"adzuna": "sg", "jsearch": "sg", "smartrecruiters": "sg", "workable": "Singapore"},
+  "uae":            {"jsearch": "ae", "smartrecruiters": "ae", "workable": "United Arab Emirates"},
+  "australia":      {"adzuna": "au", "jsearch": "au", "smartrecruiters": "au", "workable": "Australia"}
+ },
+ "remote_markers": ["worldwide", "anywhere", "apac", "asia", "global"],
+
+ "skill_alias": {
+  "spring boot": ["springboot", "spring framework"], "microservices": ["microservice", "micro-services"],
+  "postgresql": ["postgres"], "postgres": ["postgresql"], "kubernetes": ["k8s"],
+  "node": ["node.js", "nodejs", "node js"], "react": ["reactjs", "react.js"], "angular": ["angularjs"],
+  "genai": ["generative ai", "llm", "llms", "large language model"], "ai": ["artificial intelligence", "genai", "machine learning"],
+  "machine learning": ["ml engineer", "deep learning"], "ci/cd": ["ci-cd", "cicd", "jenkins", "github actions", "gitlab ci"],
+  "dotnet": [".net", "asp.net", "c#"], "aws": ["amazon web services"], "gcp": ["google cloud"],
+  "hibernate": ["jpa"], "rest api": ["restful", "rest apis"], "automation": ["sdet", "selenium"],
+  "data engineer": ["data engineering", "etl"], "javascript": ["ecmascript"], "ios": ["swift"]
+ },
+
+ "tech_terms": ["golang", "python", "java", "node.js", "nodejs", "ruby", "rails", "rust", "php", ".net", "dotnet", "c++", "c#", "scala", "kotlin", "swift", "ios",
+                "android", "react", "react native", "angular", "vue", "typescript", "javascript", "flutter", "salesforce", "sap", "servicenow", "mainframe",
+                "cobol", "pyspark", "spark", "databricks", "snowflake", "aws", "azure", "gcp", "kubernetes", "docker", "terraform", "oracle", "dynamics",
+                "workday", "devops", "sre", "mlops", "dataops", "kafka", "redis", "mongodb", "mysql", "postgresql", "elasticsearch", "graphql", "django",
+                "flask", "spring boot", "hibernate", "jenkins", "airflow", "tableau", "power bi", "selenium", "pytorch", "tensorflow", "llm"],
+
+ "title_stopwords": ["senior", "sr", "software", "engineer", "developer", "lead", "staff", "principal", "associate", "intern", "remote", "hybrid", "onsite",
+                     "full", "stack", "fullstack", "backend", "frontend", "front", "back", "end", "the", "and", "for", "with", "team", "new", "tech", "technology",
+                     "technologies", "platform", "product", "application", "applications", "systems", "system", "services", "service", "solutions", "data",
+                     "cloud", "web", "mobile", "ii", "iii", "iv", "i", "l1", "l2", "l3", "l4", "engineering", "development", "specialist", "consultant",
+                     "analyst", "manager", "architect", "programmer", "sde", "swe", "contract", "permanent", "fte", "india", "global", "group"],
+
+ "role_blocks": [
+  {"name": "qa", "title": ["qa", "quality assurance", "quality engineer", "quality analyst", "sdet", "tester*", "testing", "test engineer", "test analyst", "test lead", "manual test*"],
+   "unless_skill": ["qa", "test", "sdet", "selenium", "automation", "playwright", "cypress", "quality"]},
+  {"name": "business", "title": ["sales", "account executive", "account manager", "business development", "marketing", "martech", "seo", "growth", "recruit*", "talent",
+                                 "human resources", "hr partner", "hr business partner", "customer success", "customer support", "customer service", "support specialist",
+                                 "support executive", "support associate", "technical support", "help desk", "helpdesk", "product manager", "product owner",
+                                 "product marketing", "program manager", "project manager", "delivery manager", "engagement manager", "scrum master", "finance",
+                                 "accountant", "accounting", "legal", "counsel", "content", "writer", "copywriter", "compliance", "procurement",
+                                 "operations manager", "operations associate", "operations executive", "office", "administrator", "coordinator"],
+   "unless_skill": []},
+  {"name": "design", "title": ["designer", "ux", "ui/ux", "graphic", "visual design*"], "unless_skill": ["design", "ux", "figma"]},
+  {"name": "analyst", "title": ["analyst", "analytics", "business intelligence", "bi developer"], "unless_skill": ["analy", "tableau", "power bi", "powerbi", "looker", "excel", "bi"]}
+ ]
+}
