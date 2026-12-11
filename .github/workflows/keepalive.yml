@@ -1,0 +1,28 @@
+name: keepalive
+# GitHub switches off timers on public repos after 60 days without commits. This commits a heartbeat once a month
+# (resetting that clock) and makes sure the job workflow is enabled. It sends nothing to Telegram.
+on:
+  schedule:
+    - cron: "17 3 1 * *"      # 03:17 UTC on the 1st of every month
+  workflow_dispatch: {}
+permissions:
+  contents: write
+  actions: write
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Heartbeat commit
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .keepalive
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .keepalive
+          git commit -m "chore: monthly keep-alive [skip ci]"
+          git push
+      - name: Make sure the job workflow is enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable jobbot.yml
