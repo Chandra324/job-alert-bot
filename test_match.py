@@ -36,7 +36,7 @@ class Accuracy(unittest.TestCase):
         self.ok("Software Engineer", "Build services in Java and Spring Boot. Java experience required. Microservices.")
 
     def test_seniority_and_levels(self):
-        self.no("seniority", "Staff Java Engineer"); self.no("seniority", "Software Engineer III - Java")
+        self.no("seniority", "Java Engineering Manager"); self.ok("Lead Java Engineer", "Java Spring Boot"); self.no("seniority", "Software Engineer III - Java")
         self.no("seniority", "Senior Java Developer", "Java Spring Boot")          # 'Senior' + no stated years
         self.ok("Senior Java Developer", "Java Spring Boot. 3-5 years of experience.")
 
@@ -48,8 +48,8 @@ class Accuracy(unittest.TestCase):
         # Ajaib case: "Minimum 6 years" must not reach a 3-4 year profile
         self.no("experience", "Java Developer", "Minimum 6 years of experience in Java development. Spring Boot.")
         self.no("experience", "Java Developer", "At least 6 years of hands-on experience in Java. Spring Boot.")
-        self.no("experience", "Java Developer", "Java Spring Boot. 6+ years of experience.")           # 2 above the range, still too far
-        self.ok("Java Developer", "Java Spring Boot. 5+ years of experience preferred.")             # 1 above, soft wording: allowed
+        self.no("experience", "Java Developer", "Java Spring Boot. 7+ years of experience.")           # 3 above the range, still too far
+        self.ok("Java Developer", "Java Spring Boot. 6+ years of experience preferred.")             # up to 2 above, soft wording: allowed
         self.ok("Java Developer", "Minimum 4 years of experience in Java. Spring Boot.")             # exactly the top of the range
 
     def test_experience_matrix(self):

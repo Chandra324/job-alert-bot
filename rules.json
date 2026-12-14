@@ -1,7 +1,8 @@
 {
  "_help": "Edit this file to change matching without touching code. A trailing * means 'any ending' (recruit* matches recruiter, recruiting). Phrases are matched as whole words.",
 
- "seniority_hard": ["staff", "lead", "principal", "architect", "manager", "head", "director", "vp", "distinguished"],
+ "seniority_hard": ["manager", "head", "director", "vp", "distinguished"],
+ "seniority_lead": ["staff", "lead", "principal", "architect"],
  "seniority_soft": ["senior", "sr", "sr."],
  "junior": ["intern", "internship", "trainee", "fresher", "junior", "jr", "jr.", "graduate", "new grad", "apprentice"],
  "high_level_titles": ["iii", "iv", "v", "3", "4", "5"],

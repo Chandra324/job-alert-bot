@@ -53,6 +53,7 @@ def substr_rx(terms):
 
 
 SENIOR_HARD = words_rx(RULES["seniority_hard"])
+SENIOR_LEAD = words_rx(RULES.get("seniority_lead", []))   # blocked only for profiles under 4 years
 SENIOR_SOFT = words_rx(RULES["seniority_soft"])          # allowed for profiles with 4+ years
 JUNIOR = words_rx(RULES["junior"])
 TECHY = substr_rx(RULES["dev_title_words"])
@@ -613,6 +614,8 @@ def evaluate(job, u, regs):
     title = job["title"]
     if hi <= 7 and SENIOR_HARD.search(title):
         return None, "seniority"
+    if hi <= 3 and SENIOR_LEAD.search(title):
+        return None, "seniority"
     if hi <= 3 and SENIOR_SOFT.search(title):
         return None, "seniority"
     if lo >= 1 and JUNIOR.search(title):
@@ -637,7 +640,7 @@ def evaluate(job, u, regs):
     desc_ok = strong_desc and (GENERIC.search(title) or (TECHY.search(title) and len(d_hits) >= min(3, len(regs))))
     if not (t_hits or desc_ok):
         return None, "weak-skill-match"
-    fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= 4 and SENIOR_SOFT.search(title)) else 1)
+    fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= 4 and SENIOR_SOFT.search(title)) else 2)
     if fit is None:
         return None, "experience"
     if fit == "not stated" and hi <= 4 and SENIOR_SOFT.search(title):
