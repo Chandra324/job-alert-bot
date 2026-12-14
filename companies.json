@@ -94,7 +94,9 @@
   "zinnov",
   "careem",
   "cloudsek",
-  "kaseya"
+  "kaseya",
+  "observeai",
+  "turing"
  ],
  "lv": [
   "freshworks",
@@ -108,7 +110,8 @@
   "sonarsource",
   "docusign",
   "fampay",
-  "pocketfm"
+  "pocketfm",
+  "drivetrain"
  ],
  "ab": [
   "navi",
@@ -148,7 +151,10 @@
   "handshake",
   "hex",
   "supabase",
-  "bureau"
+  "bureau",
+  "headout",
+  "spotdraft",
+  "scaler"
  ],
  "sr": [
   "BoschGroup",
@@ -157,6 +163,15 @@
   "Experian",
   "NielsenIQ",
   "Swiggy",
-  "Endava"
+  "Endava",
+  "grab",
+  "ixigo",
+  "unacademy",
+  "upstox",
+  "whatfix",
+  "cars24",
+  "lendingkart",
+  "newtonschool",
+  "beamery"
  ]
 }
