@@ -23,17 +23,16 @@ API_SECRET = os.environ.get("API_SECRET", "")
 ADZUNA_ID = os.environ.get("ADZUNA_APP_ID", "")          # optional: Adzuna India is skipped when these are unset
 ADZUNA_KEY = os.environ.get("ADZUNA_APP_KEY", "")
 ADZUNA_EVERY_MIN = int(os.environ.get("ADZUNA_EVERY_MIN", "120"))   # free tier is quota-limited; the job runs every 5 min
-ADZUNA_MAX_QUERIES = 10
 JSEARCH_KEY = os.environ.get("JSEARCH_API_KEY", "")      # optional (RapidAPI): Google-for-Jobs data incl. LinkedIn/Indeed/Naukri listings
 JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tier is ~200 requests/month
-JSEARCH_MAX_QUERIES = 3
-WORKABLE_MAX_QUERIES = 14     # searches per run on Workable (no key, no quota)
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
-MAX_PER_RUN = 20          # messages per user per run
-WINDOW_DAYS = 7           # only roles posted within this many days (already-sent jobs are never repeated)
 
 # ---------------- rules: every word list lives in rules.json (edit it, no code change needed) ----------------
 RULES = json.loads((BASE / "rules.json").read_text(encoding="utf-8"))
+CFG = RULES["settings"]                          # every tunable number lives in rules.json -> "settings"
+ADZUNA_MAX_QUERIES, JSEARCH_MAX_QUERIES, WORKABLE_MAX_QUERIES = CFG["adzuna_max_queries"], CFG["jsearch_max_queries"], CFG["workable_max_queries"]
+MAX_PER_RUN, WINDOW_DAYS = CFG["max_per_run"], CFG["window_days"]
+DISCOVER_MAX, DISCOVER_RETRY_DAYS = CFG["discover_max"], CFG["discover_retry_days"]
 
 
 def _term(t):                      # 'recruit*' -> prefix match
@@ -99,11 +98,9 @@ set_vocab()
 
 
 # Admin-only categories: shown with a tag to the owner, hidden from everyone else.
-IMMEDIATE = re.compile(r"(immediate(ly)?[\s-]*(joiner|joiners|joining|join|start|availability)|join(ing)?\s+immediately|urgent(ly)?\s*(hiring|requirement|opening|need)|"
-                       r"\b(0|15)\s*(-|to)?\s*(15|30)?\s*days?\s*(notice|joiner)|notice period[^.]{0,25}(immediate|15 days|serving)|walk[\s-]?in)", re.I)
-CLIENT = re.compile(r"(our client|client of|on behalf of|for (a|an|one of our)\s+(leading\s+|reputed\s+|top\s+)?(\w+\s+)?client|"
-                    r"\b(c2h|contract[\s-]to[\s-]hire|third[\s-]party payroll|permanent placement|payroll)\b|(staffing|recruitment|placement) (firm|agency|partner))", re.I)
-CONSULT_CO = re.compile(r"(consult|staffing|recruit|manpower|placement|talent|hr services|human resource|resourcing)", re.I)
+IMMEDIATE = re.compile(RULES["immediate_pattern"], re.I)
+CLIENT = re.compile(RULES["client_pattern"], re.I)
+CONSULT_CO = re.compile(RULES["consultancy_pattern"], re.I)
 
 
 def admin_tags(j):
@@ -240,8 +237,8 @@ def fetch_sr(slug, code="in"):
 
 
 # ---------------- salary / work-mode helpers ----------------
-CUR = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£"}
-ADZUNA_CUR = {"in": "INR", "gb": "GBP", "us": "USD", "de": "EUR", "ca": "CAD", "sg": "SGD", "au": "AUD"}
+CUR = RULES["currency_symbols"]
+ADZUNA_CUR = RULES["adzuna_currency"]
 _SAL = re.compile(r"(?:₹|INR|Rs\.?|USD|\$|£|€|EUR|GBP)\s?\d[\d,.]*\s?(?:k|lpa|lakhs?|lacs?|cr|crores?|m)?"
                   r"(?:\s?(?:-|–|to)\s?(?:₹|INR|Rs\.?|USD|\$|£|€|EUR|GBP)?\s?\d[\d,.]*\s?(?:k|lpa|lakhs?|lacs?|cr|crores?|m)?)?(?:\s?(?:per|/)\s?(?:year|annum|yr|month|hour))?"
                   r"|\d[\d.]*\s?(?:-|–|to)\s?\d[\d.]*\s?lpa", re.I)
@@ -415,8 +412,6 @@ def fetch_adzuna(plan):
 
 # ---------------- company discovery (the starting list in companies.json grows by itself) ----------------
 STATE_FILE = BASE / "state" / "discovered.json"
-DISCOVER_MAX = 30                    # new company names probed per run
-DISCOVER_RETRY_DAYS = 30
 ATS_PROBE = {"gh": "https://boards-api.greenhouse.io/v1/boards/{}/jobs", "lv": "https://api.lever.co/v0/postings/{}?mode=json&limit=1",
              "ab": "https://api.ashbyhq.com/posting-api/job-board/{}"}
 ATS_FETCH = {"gh": fetch_gh, "lv": fetch_lv, "ab": fetch_ab}
@@ -612,15 +607,15 @@ def evaluate(job, u, regs):
     """Returns (result, reason). result is (fit, hits, score) on a match, else None with the filter that rejected it."""
     lo, hi = u["exp"]
     title = job["title"]
-    if hi <= 7 and SENIOR_HARD.search(title):
+    if hi <= CFG["block_hard_up_to_years"] and SENIOR_HARD.search(title):
         return None, "seniority"
-    if hi <= 3 and SENIOR_LEAD.search(title):
+    if hi <= CFG["block_lead_up_to_years"] and SENIOR_LEAD.search(title):
         return None, "seniority"
-    if hi <= 3 and SENIOR_SOFT.search(title):
+    if hi <= CFG["block_senior_up_to_years"] and SENIOR_SOFT.search(title):
         return None, "seniority"
     if lo >= 1 and JUNIOR.search(title):
         return None, "junior"
-    if hi <= 4 and LEVEL_HIGH.search(title):
+    if hi <= CFG["block_level_up_to_years"] and LEVEL_HIGH.search(title):
         return None, "seniority"
     if not loc_match(job["loc"], u["locs"]):
         return None, "location"
@@ -640,10 +635,10 @@ def evaluate(job, u, regs):
     desc_ok = strong_desc and (GENERIC.search(title) or (TECHY.search(title) and len(d_hits) >= min(3, len(regs))))
     if not (t_hits or desc_ok):
         return None, "weak-skill-match"
-    fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= 4 and SENIOR_SOFT.search(title)) else 2)
+    fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= CFG["strict_senior_up_to_years"] and SENIOR_SOFT.search(title)) else CFG["years_tolerance"])
     if fit is None:
         return None, "experience"
-    if fit == "not stated" and hi <= 4 and SENIOR_SOFT.search(title):
+    if fit == "not stated" and hi <= CFG["strict_senior_up_to_years"] and SENIOR_SOFT.search(title):
         return None, "seniority"                   # 'Senior' with no stated years is usually 5+
     hits = list(dict.fromkeys(t_hits + d_hits))
     score = len(t_hits) * 3 + len(d_hits) + min(core_cnt, 6) // 2

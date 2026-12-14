@@ -26,6 +26,8 @@ Upgrading an old database: `npx wrangler d1 execute jobbot --remote --file=worke
 * **rules.json** - every matching word list: seniority/junior words, blocked non-dev roles, tech vocabulary, location groups
   (country -> cities), skill aliases and country codes for each job source. Edit it and the next run uses it; add a country by
   adding one entry to `location_groups` + `country_codes`.
+* **Settings** - every tunable number (alerts per run, posting age window, query caps, experience tolerance, seniority thresholds), the currency maps and the
+  immediate-joiner / client / consultancy phrase patterns are in `rules.json` (`settings`, `*_pattern`). `bot.py` holds no data lists.
 * **Skills** - any skill a user types gets spelling variants generated automatically (spring boot -> springboot, node.js -> nodejs ...).
   Every user's skills also join the vocabulary used to spot "a different stack" in a title (a Rust user makes "Rust Engineer" a
   different stack for a Java user).
