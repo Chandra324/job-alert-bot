@@ -31,6 +31,8 @@ Upgrading an old database: `npx wrangler d1 execute jobbot --remote --file=worke
 * **Skills** - any skill a user types gets spelling variants generated automatically (spring boot -> springboot, node.js -> nodejs ...).
   Every user's skills also join the vocabulary used to spot "a different stack" in a title (a Rust user makes "Rust Engineer" a
   different stack for a Java user).
+* **Talent500** - India GCC/MNC jobs from Talent500's own search API, searched by each user's skills. The list only has title/company/city, so each new job's
+  full posting (description, skills, experience range, open date) is fetched once and cached in `state/` (limits in `rules.json` -> `settings.talent500_*`).
 * **Searches** - Workable / Adzuna / JSearch queries, countries and cities are built from each user's own skills and locations,
   spread fairly across users. Remote-only users search globally. SmartRecruiters uses each user's country too.
 * **Companies** - `companies.json` is only the starting list. Each run the bot (1) reads Greenhouse/Lever/Ashby links found in

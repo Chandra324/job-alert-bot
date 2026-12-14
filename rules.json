@@ -205,7 +205,8 @@
    "adzuna": "in",
    "jsearch": "in",
    "smartrecruiters": "in",
-   "workable": "India"
+   "workable": "India",
+   "talent500": "IN"
   },
   "united kingdom": {
    "adzuna": "gb",
@@ -605,7 +606,15 @@
   "block_lead_up_to_years": 3,
   "block_senior_up_to_years": 3,
   "block_level_up_to_years": 4,
-  "strict_senior_up_to_years": 4
+  "strict_senior_up_to_years": 4,
+  "talent500_max_queries": 8,
+  "talent500_pages": 3,
+  "talent500_max_details": 100,
+  "talent500_cache_days": 14,
+  "talent500_api": [
+   "https://prod-warmachine.talent500.co",
+   "https://prod-warmachine.talent500.com"
+  ]
  },
  "currency_symbols": {
   "INR": "₹",

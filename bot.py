@@ -308,13 +308,13 @@ def user_places(u):
     return list(dict.fromkeys(out))
 
 
-def search_plan(users, limit):
+def search_plan(users, limit, query=None):
     """(query, kind, place) triples spread fairly across users: every user's 1st skill, then 2nd skill, ... in each of their places."""
     out, depth = [], max((len(u["skills"]) for u in users), default=0)
     for i in range(depth):
         for u in users:
             if i < len(u["skills"]):
-                q = role_query(u["skills"][i])
+                q = (query or role_query)(u["skills"][i])
                 for kind, place in (user_places(u) or [(None, None)]):
                     if (q, kind, place) not in out:
                         out.append((q, kind, place))
@@ -352,6 +352,80 @@ def fetch_workable(plan):
             if not token or len(data.get("jobs", [])) < 10:
                 break
             time.sleep(0.3)
+
+
+def _t500_post(path, body):
+    last = None
+    for host in CFG["talent500_api"]:                         # first host that answers wins (the .com alias does not always resolve)
+        try:
+            req = urllib.request.Request(host + path, data=json.dumps(body).encode(), headers={**UA, "Accept": "application/json", "Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read())
+        except Exception as e:
+            last = e
+    raise last
+
+
+def _t500_get(path):
+    last = None
+    for host in CFG["talent500_api"]:
+        try:
+            return json.loads(get(host + path))
+        except Exception as e:
+            last = e
+    raise last
+
+
+def fetch_talent500(plan, st):
+    """Talent500 (GCC / MNC jobs in India). The search API only lists title/company/city, so the full posting (description, skills,
+    experience range, open date) is fetched once per new job and kept in state['t500'] between runs."""
+    cache, today = st["t500"], datetime.now(timezone.utc)
+    listed = {}
+    for skill, kind, place in plan:
+        code = COUNTRY_CODES.get(place, {}).get("talent500") if kind == "country" else None
+        if not code:
+            continue
+        after = []
+        for page in range(CFG["talent500_pages"]):
+            try:
+                d = _t500_post("/api/v4/jobs/search/", {"company_id": [], "location": "", "skills": [skill], "is_remote": True, "offset": page * 20,
+                                                          "limit": 20, "country": code, "search_after": after})
+            except Exception as e:
+                print(f"talent500 search failed for '{skill}': {type(e).__name__}", file=sys.stderr)
+                break
+            for j in d.get("data", []):
+                if j.get("status") == "open" and j.get("is_active", True):
+                    listed.setdefault(j["id"], j)
+            after = d.get("search_after") or []
+            if len(d.get("data", [])) < 20 or not after:
+                break
+            time.sleep(0.2)
+    todo = [i for i in listed if i not in cache][:CFG["talent500_max_details"]]
+
+    def detail(i):
+        try:
+            return i, _t500_get(f"/api/jobs/{i}/")
+        except Exception:
+            return i, None
+    with cf.ThreadPoolExecutor(6) as ex:
+        for i, d in ex.map(detail, todo):
+            if not d or d.get("status") not in (None, "open") or not d.get("is_active", True):
+                continue
+            skills = ", ".join((d.get("primary_skills") or []) + (d.get("secondary_skills") or []))
+            lo, hi = d.get("min_experience_years"), d.get("max_experience_years")
+            exp = f" Experience required: {lo}-{hi} years." if lo is not None and hi is not None else ""
+            dt = max((x for x in (parse_dt(d.get("open_date")), parse_dt(d.get("published_at"))) if x), default=None)
+            c = listed[i].get("company") or {}
+            cache[i] = dict(company=c.get("name") or "Unknown", title=clean(d.get("title")), url=d.get("job_url") or f"https://talent500.com/jobs/{c.get('slug','')}/{d.get('slug','')}/",
+                            loc=d.get("location") or listed[i].get("location") or "", date=dt.isoformat() if dt else None,
+                            desc=clean(d.get("description")) + f" Skills: {skills}." + exp, mode="remote" if d.get("is_remote") else "", seen=today.isoformat())
+    for i in listed:
+        if i in cache:
+            cache[i]["seen"] = today.isoformat()
+            c = dict(cache[i]); c.pop("seen", None)
+            yield dict(c, id=f"t5:{i}", date=parse_dt(c["date"]))
+    for i in [i for i, c in cache.items() if (today - (parse_dt(c.get("seen")) or today)).days > CFG["talent500_cache_days"]]:
+        del cache[i]
 
 
 def jsearch_due():
@@ -424,7 +498,7 @@ def load_state():
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except Exception:
         st = {}
-    return {"found": {k: list(st.get("found", {}).get(k, [])) for k in ATS_PROBE}, "tried": dict(st.get("tried", {}))}
+    return {"found": {k: list(st.get("found", {}).get(k, [])) for k in ATS_PROBE}, "tried": dict(st.get("tried", {})), "t500": dict(st.get("t500", {}))}
 
 
 def save_state(st):
@@ -516,6 +590,13 @@ def collect(users=()):
             if j["date"]:
                 agg.setdefault(j["id"], j)
         print(f"workable: {len(agg) - n0} postings from {len(plan)} searches")
+    plan = search_plan(users, CFG["talent500_max_queries"], query=lambda s: s)
+    if plan:
+        n0 = len(agg)
+        for j in fetch_talent500(plan, st):
+            if j["date"]:
+                agg.setdefault(j["id"], j)
+        print(f"talent500: {len(agg) - n0} postings from {len(plan)} searches ({len(st['t500'])} cached)")
     if jsearch_due():
         n0 = len(agg)
         for j in fetch_jsearch(search_plan(users, JSEARCH_MAX_QUERIES)):
