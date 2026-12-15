@@ -340,6 +340,24 @@
   ],
   "ios": [
    "swift"
+  ],
+  "sap cpi": [
+   "sap integration suite",
+   "sap cloud integration",
+   "sap cloud platform integration",
+   "sap btp integration",
+   "cloud platform integration"
+  ],
+  "sap cpi pi/po": [
+   "sap pi/po",
+   "sap pi",
+   "sap po",
+   "sap process integration",
+   "sap process orchestration"
+  ],
+  "ewm": [
+   "sap ewm",
+   "extended warehouse management"
   ]
  },
  "tech_terms": [
