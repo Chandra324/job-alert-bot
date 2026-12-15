@@ -8,6 +8,7 @@ const DB = { prepare(sql) { return { _b: [], bind(...a) { this._b = a; return th
     if (/COUNT\(\*\)/.test(sql) && /ready=1/.test(sql)) return { n: [...users.values()].filter(u => u.ready && !u.paused && u.status === "approved" && (u.expires === 0 || u.expires > this._b[0])).length };
     if (/COUNT\(\*\)/.test(sql)) return { n: [...users.values()].filter(u => u.status === "pending").length };
     if (/SELECT v FROM meta/.test(sql)) return meta.has(this._b[0]) ? { v: meta.get(this._b[0]) } : null;
+    if (/SELECT (skills|locs) FROM users WHERE chat/.test(sql)) { const u = users.get(this._b[0]); const c = /SELECT skills/.test(sql) ? "skills" : "locs"; await Promise.resolve(); return u ? { [c]: u[c] } : null; }
     if (/SELECT sent FROM users/.test(sql)) { const u = users.get(this._b[0]); return u ? { sent: u.sent } : null; } },
   async run() {
     if (/INSERT INTO users/.test(sql)) { const [chat,name,username,skills,exp_lo,exp_hi,locs,step,ready,paused,sent,status,expires,reminded,requested] = this._b; users.set(chat,{chat,name,username,skills,exp_lo,exp_hi,locs,step,ready,paused,sent,status,expires,reminded,requested,updated:Date.now()}); }
@@ -16,6 +17,7 @@ const DB = { prepare(sql) { return { _b: [], bind(...a) { this._b = a; return th
     else if (/DELETE FROM users/.test(sql)) { const u = users.get(this._b[0]); if (u && u.status === "approved") users.delete(this._b[0]); }
     else if (/SET status='expired'/.test(sql)) { Object.assign(users.get(this._b[0]), { status: "expired", paused: 1 }); }
     else if (/SET reminded=1/.test(sql)) users.get(this._b[0]).reminded = 1;
+    else if (/UPDATE users SET (skills|locs)=/.test(sql)) { const c = /SET skills/.test(sql) ? "skills" : "locs"; const [val, , chat, old] = this._b; const u = users.get(chat); if (u && u[c] === old) { u[c] = val; return { meta: { changes: 1 } }; } return { meta: { changes: 0 } }; }
     else if (/UPDATE users SET sent/.test(sql)) users.get(this._b[1]).sent = this._b[0];
     else if (/SET paused=1/.test(sql)) users.get(this._b[0]).paused = 1; },
   async all() { const all = [...users.values()];
@@ -101,6 +103,32 @@ await post(msg(5000, "▶️ Resume alerts")); check("bottom-menu 'Resume' butto
 calls = []; await post(msg(5000, "❓ Help")); check("Help button explains the bot", texts(5000).includes("How this bot works"));
 calls = []; await post(msg(5000, "📋 My settings")); check("My settings button shows profile", texts(5000).includes("Skills:"));
 calls = []; await post(msg(1000, "👑 Admin")); check("owner 'Admin' button opens admin list", texts(1000).includes("Admin - users"));
+// ---- typing own skills ----
+await post(msg(7000, "/start", "Meena")); await post(cb(1000, "a:7000:30")); await post(msg(7000, "/start")); await post(cb(7000, "r:_own"));
+check("own-skills button asks the user to type", users.get("7000").step === "await_skills");
+calls = []; await post(msg(7000, "java spring boot microservices kafka"));
+check("typed WITHOUT commas -> split into real skills", JSON.parse(users.get("7000").skills).join() === "java,spring boot,microservices,kafka");
+calls = []; await post(msg(7000, "Elastic Search, SAP CPI, Apache Spark"));
+check("typed with commas keeps multi-word skills", JSON.parse(users.get("7000").skills).includes("sap cpi") && JSON.parse(users.get("7000").skills).includes("apache spark"));
+check("typed skills appear as tap-to-remove buttons", JSON.stringify(calls).includes("s:sap cpi") && JSON.stringify(calls).includes("✅ sap cpi"));
+calls = []; await post(cb(7000, "s:sap cpi")); check("tapping a typed skill removes it", !JSON.parse(users.get("7000").skills).includes("sap cpi"));
+await post(msg(8000, "/start", "Raj")); await post(cb(1000, "a:8000:30")); await post(msg(8000, "/start")); calls = [];
+await post(msg(8000, "python, django")); check("typing skills on the very first screen is accepted", JSON.parse(users.get("8000").skills).join() === "python,django");
+// ---- default (role preset) skills must be removable ----
+await post(msg(9000, "/start", "Kiran")); await post(cb(1000, "a:9000:30")); await post(msg(9000, "/start")); await post(cb(9000, "r:0"));
+calls = []; await post(cb(9000, "m:skills")); check("preset skills shown as selected", JSON.stringify(calls).includes("✅ Java") && JSON.stringify(calls).includes("✅ SQL"));
+calls = []; await post(cb(9000, "s:sql")); check("unticking a preset skill removes it", JSON.parse(users.get("9000").skills).join() === "java,spring boot,microservices" && !JSON.stringify(calls).includes("✅ SQL"));
+await post(cb(9000, "s:java")); await post(cb(9000, "s:spring boot")); await post(cb(9000, "s:microservices")); calls = []; await post(cb(9000, "s:_done"));
+check("Done with zero skills is refused (not silently re-filled)", JSON.stringify(calls).includes("Select at least one skill") && JSON.parse(users.get("9000").skills).length === 0);
+await post(cb(9000, "s:python")); await post(cb(9000, "s:_done")); await post(cb(9000, "e:3-4"));
+check("finished with ONLY the chosen skill", JSON.parse(users.get("9000").skills).join() === "python" && users.get("9000").ready === 1);
+// ---- fast taps: out-of-order delivery and simultaneous taps must not lose a toggle ----
+await post(msg(9100, "/start", "Fast")); await post(cb(1000, "a:9100:30")); await post(msg(9100, "/start")); await post(cb(9100, "r:0")); await post(cb(9100, "m:skills"));
+const tapId = (id, d) => post({ ...cb(9100, d), update_id: id });
+await tapId(700001, "s:sql"); await tapId(700000, "s:microservices");          // Telegram delivered the older tap second
+check("older update id arriving later is NOT dropped", !JSON.parse(users.get("9100").skills).includes("microservices") && !JSON.parse(users.get("9100").skills).includes("sql"));
+await Promise.all([tapId(700010, "s:java"), tapId(700011, "s:spring boot")]);   // two taps at the same instant
+check("simultaneous taps both apply", JSON.parse(users.get("9100").skills).length === 0);
 // ---- reliable timer ----
 ghCalls = []; await cron(); check("no GitHub token configured -> timer does nothing", ghCalls.length === 0);
 env.GITHUB_TOKEN = "t0k"; env.GITHUB_REPO = "me/repo"; ghCalls = []; await cron();

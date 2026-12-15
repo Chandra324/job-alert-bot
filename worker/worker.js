@@ -73,6 +73,18 @@ async function getUser(env, chat) {
   if (!r) return null;
   return { ...r, skills: JSON.parse(r.skills), locs: JSON.parse(r.locs) };
 }
+// Tap-to-toggle that cannot lose a tap: compare-and-swap on the stored list, retried if another tap changed it first.
+async function toggleList(env, chat, col, val, max) {
+  for (let i = 0; i < 6; i++) {
+    const row = await env.DB.prepare(`SELECT ${col} FROM users WHERE chat=?`).bind(chat).first();
+    if (!row) return null;
+    const cur = JSON.parse(row[col]);
+    const next = cur.includes(val) ? cur.filter((x) => x !== val) : [...cur, val].slice(0, max);
+    const r = await env.DB.prepare(`UPDATE users SET ${col}=?, updated=? WHERE chat=? AND ${col}=?`).bind(JSON.stringify(next), Date.now(), chat, row[col]).run();
+    if (((r && r.meta && r.meta.changes) ?? 1) > 0) return next;
+  }
+  return null;
+}
 // 'Spring Boot' / 'spring-boot' / 'springboot', 'microservice' / 'microservices' are one skill. Keeps the first one typed (order = priority).
 const skillKey = (x) => String(x).toLowerCase().replace(/[^a-z0-9+#]/g, "").replace(/(?<=.{4})s$/, "");
 const dedupeSkills = (list) => { const seen = new Set(); return list.filter((x) => { const k = skillKey(x); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
@@ -122,6 +134,12 @@ function skillsKb(u) {
     if (row.length === 3) { rows.push(row); row = []; }
   }
   if (row.length) rows.push(row);
+  const known = new Set(SKILLS.map(([, k]) => k)); row = [];            // skills the user typed: shown as buttons too, so they can be removed
+  for (const k of u.skills) {
+    if (known.has(k) || new TextEncoder().encode("s:" + k).length > 64) continue;
+    row.push({ text: "✅ " + k, callback_data: "s:" + k }); if (row.length === 2) { rows.push(row); row = []; }
+  }
+  if (row.length) rows.push(row);
   rows.push([{ text: "✍️ Type my own", callback_data: "s:_type" }, { text: "🎯 Quick roles", callback_data: "b:role" }]);
   rows.push([{ text: "Done ➡️", callback_data: "s:_done" }]);
   return { inline_keyboard: rows };
@@ -165,6 +183,25 @@ async function show(env, u, chat, msgId, kind) {
 
 // ---------- parsing ----------
 const parseList = (s, max = 15) => [...new Set(String(s).split(/[,\n;]/).map((x) => x.trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, max);
+// Skills typed by hand. With commas/new lines each part is one skill. Without any separator ("java spring boot kafka") split into
+// known multi-word skills first, otherwise single words - so one long phrase never becomes one skill that matches nothing.
+const PHRASES = ["spring boot", "spring data", "spring security", "rest api", "rest apis", "machine learning", "deep learning", "data engineer", "data science", "data analyst",
+  "sap cpi", "sap abap", "sap fico", "sap hana", "sap pi/po", "apache spark", "apache kafka", "power bi", "react native", "node js", "elastic search", "big data",
+  "unit testing", "system design", "ci/cd", "spring cloud", "web services", "full stack", "core java", "azure devops", "aws lambda"];
+function parseSkills(text, max = 20) {
+  const t = String(text).toLowerCase();
+  if (/[,;\n]/.test(t)) return parseList(t, max);
+  const words = t.replace(/\b(and|with|using|&)\b/g, " ").split(/\s+/).filter((w) => w && w !== "&");
+  if (words.length < 3) return parseList(t, max);                        // 'spring boot', 'sap cpi' stay one skill
+  const out = [];
+  for (let i = 0; i < words.length;) {
+    let took = 0;
+    for (const n of [3, 2]) { const ph = words.slice(i, i + n).join(" "); if (n <= words.length - i && PHRASES.includes(ph)) { out.push(ph); took = n; break; } }
+    if (!took) { out.push(words[i]); took = 1; }
+    i += took;
+  }
+  return [...new Set(out.map((x) => x.slice(0, 40)))].slice(0, max);
+}
 function parseExp(s) {
   const m = String(s).trim().match(/^(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\s*(?:years|yrs|year|y)?$/i);
   if (!m) return null;
@@ -327,13 +364,13 @@ async function onMessage(env, m) {
     await say(env, chat, "👋 <b>Welcome!</b>\nI'll send you <b>new, live job openings</b> that match you - straight from company career pages.\n\nSetup takes under a minute.");
     return show(env, u, chat, null, "role");
   }
-  if (cmd === "/skills" && arg) { u.skills = parseList(arg); u.step = u.ready ? "done" : "exp"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "exp"); }
+  if (cmd === "/skills" && arg) { u.skills = parseSkills(arg); u.step = u.ready ? "done" : "exp"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "exp"); }
   if (cmd === "/exp" && arg) { const r = parseExp(arg); if (!r) return say(env, chat, "Example: /exp 3-4"); [u.exp_lo, u.exp_hi] = r; await saveUser(env, u); return u.ready ? show(env, u, chat, null, "menu") : u.skills.length ? completeSetup(env, u, chat, null) : show(env, u, chat, null, "role"); }
   if ((cmd === "/location" || cmd === "/locations") && arg) { u.locs = parseList(arg, 10); u.ready = u.skills.length ? 1 : 0; u.step = u.ready ? "done" : "skills"; await saveUser(env, u); return show(env, u, chat, null, u.ready ? "menu" : "skills"); }
   if (cmd === "/pause") { u.paused = 1; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
   if (cmd === "/resume") { u.paused = 0; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
 
-  if (u.step === "await_skills") { u.skills = [...new Set([...u.skills, ...parseList(text)])].slice(0, 20); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills"); }
+  if (u.step === "await_skills") { u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 20); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills"); }
   if (u.step === "await_exp") {
     const r = parseExp(text); if (!r) return say(env, chat, "Please type like <b>3-4</b> or <b>2</b>.");
     [u.exp_lo, u.exp_hi] = r;
@@ -341,8 +378,8 @@ async function onMessage(env, m) {
     return completeSetup(env, u, chat, null);
   }
   if (u.step === "await_loc") { u.locs = [...new Set([...u.locs, ...parseList(text, 10)])].slice(0, 12); u.step = "loc"; await saveUser(env, u); return show(env, u, chat, null, "loc"); }
-  if (u.step === "skills" && text && !cmd) {               // plain text while on the skills screen = skills they typed
-    u.skills = [...new Set([...u.skills, ...parseList(text)])].slice(0, 20); await saveUser(env, u); return show(env, u, chat, null, "skills");
+  if ((u.step === "skills" || (u.step === "role" && !u.ready)) && text && !cmd) {   // plain text on the skills (or first) screen = skills they typed
+    u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 20); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills");
   }
   await saveUser(env, u);
   if (u.ready) return show(env, u, chat, null, "menu");
@@ -383,8 +420,9 @@ async function onCallback(env, q) {
   if (kind === "s") {
     if (val === "_done") { if (!u.skills.length) return ack("Select at least one skill first", true); const k = finishEdit(u, "exp"); await saveUser(env, u); await ack(); return show(env, u, chat, msgId, k); }
     if (val === "_type") { u.step = "await_skills"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type your skills separated by commas, e.g. <i>kafka, elasticsearch, spark</i>"); }
-    u.skills = u.skills.includes(val) ? u.skills.filter((x) => x !== val) : [...u.skills, val].slice(0, 20);
-    await saveUser(env, u); await ack(); return show(env, u, chat, msgId, "skills");
+    const next = await toggleList(env, chat, "skills", val, 20);
+    if (next) u.skills = next; else { u.skills = u.skills.includes(val) ? u.skills.filter((x) => x !== val) : [...u.skills, val].slice(0, 20); await saveUser(env, u); }
+    await ack(); return show(env, u, chat, msgId, "skills");
   }
   if (kind === "e") {
     if (val === "_type") { u.step = "await_exp"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type your experience in years, e.g. <b>3-4</b> or <b>2</b>"); }
@@ -396,8 +434,9 @@ async function onCallback(env, q) {
   if (kind === "l") {
     if (val === "_done") { if (!u.locs.length) return ack("Select at least one location", true); u.ready = 1; u.step = "done"; u.paused = 0; await saveUser(env, u); await ack("Alerts are ON ✅"); await show(env, u, chat, msgId, "menu"); return say(env, chat, "👇 Use the buttons at the bottom anytime: settings, pause, resume.", bottomKb(isOwner)); }
     if (val === "_type") { u.step = "await_loc"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type locations separated by commas, e.g. <i>coimbatore, noida</i>"); }
-    u.locs = u.locs.includes(val) ? u.locs.filter((x) => x !== val) : [...u.locs, val];
-    await saveUser(env, u); await ack(); return show(env, u, chat, msgId, "loc");
+    const next = await toggleList(env, chat, "locs", val, 12);
+    if (next) u.locs = next; else { u.locs = u.locs.includes(val) ? u.locs.filter((x) => x !== val) : [...u.locs, val]; await saveUser(env, u); }
+    await ack(); return show(env, u, chat, msgId, "loc");
   }
   if (kind === "m") {
     if (val === "pause" || val === "resume") { u.paused = val === "pause" ? 1 : 0; await saveUser(env, u); await ack(); return show(env, u, chat, msgId, "menu"); }
@@ -455,8 +494,11 @@ export default {
       if (Number(req.headers.get("content-length") || 0) > 100000) return new Response("too large", { status: 413 });
       let upd; try { upd = await req.json(); } catch { return new Response("ok"); }
       try {
-        const last = Number((await getMeta(env, "last_update")) || 0);
-        if (typeof upd.update_id === "number") { if (upd.update_id <= last) return new Response("ok"); await setMeta(env, "last_update", upd.update_id); }
+        if (typeof upd.update_id === "number") {             // drop only true duplicates; Telegram may deliver quick taps out of order
+          let recent = []; try { recent = JSON.parse((await getMeta(env, "recent_updates")) || "[]"); } catch { recent = []; }
+          if (recent.includes(upd.update_id)) return new Response("ok");
+          await setMeta(env, "recent_updates", JSON.stringify([...recent, upd.update_id].slice(-200)));
+        }
         if (upd.message) await onMessage(env, upd.message);
         else if (upd.callback_query && upd.callback_query.message) await onCallback(env, upd.callback_query);
       } catch (e) { console.log("handler error", String(e).slice(0, 200)); }
