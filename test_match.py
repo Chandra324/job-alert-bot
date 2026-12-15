@@ -50,6 +50,8 @@ class Accuracy(unittest.TestCase):
         self.no("experience", "Java Developer", "At least 6 years of hands-on experience in Java. Spring Boot.")
         self.no("experience", "Java Developer", "Java Spring Boot. 7+ years of experience.")           # 3 above the range, still too far
         self.ok("Java Developer", "Java Spring Boot. 6+ years of experience preferred.")             # up to 2 above, soft wording: allowed
+        self.no("experience", "Java Developer", "Java Spring Boot. 6 to 9 years of experience required.")   # explicit range starting above the top
+        self.no("not-a-dev-role", "Technical Consultant - Java L3 Support", "Java Spring Boot. 3 years of experience.")
         self.ok("Java Developer", "Minimum 4 years of experience in Java. Spring Boot.")             # exactly the top of the range
 
     def test_experience_matrix(self):

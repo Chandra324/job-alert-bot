@@ -82,6 +82,17 @@ async function saveUser(env, u) {
      status=excluded.status,expires=excluded.expires,reminded=excluded.reminded,requested=excluded.requested,updated=excluded.updated`
   ).bind(u.chat, u.name || "", u.username || "", JSON.stringify(u.skills), u.exp_lo, u.exp_hi, JSON.stringify(u.locs),
     u.step, u.ready ? 1 : 0, u.paused ? 1 : 0, u.sent || "[]", u.status || "pending", u.expires || 0, u.reminded || 0, u.requested || 0, Date.now()).run();
+  if (u.ready) await logSearch(env, u);
+}
+// Keep a history of what each user searches for (skills / experience / locations), one row per change. Best effort: never breaks the bot.
+async function logSearch(env, u) {
+  try {
+    const snap = JSON.stringify([u.skills, u.exp_lo, u.exp_hi, u.locs]);
+    const last = await env.DB.prepare("SELECT skills,exp_lo,exp_hi,locs FROM search_history WHERE chat=? ORDER BY id DESC LIMIT 1").bind(u.chat).first();
+    if (last && JSON.stringify([JSON.parse(last.skills), last.exp_lo, last.exp_hi, JSON.parse(last.locs)]) === snap) return;
+    await env.DB.prepare("INSERT INTO search_history(chat,skills,exp_lo,exp_hi,locs,at) VALUES(?,?,?,?,?,?)")
+      .bind(u.chat, JSON.stringify(u.skills), u.exp_lo, u.exp_hi, JSON.stringify(u.locs), Date.now()).run();
+  } catch (e) { /* table missing or DB hiccup: skip */ }
 }
 const newUser = (chat, from) => ({
   chat, name: ((from && from.first_name) || "").slice(0, 40), username: ((from && from.username) || "").slice(0, 40),
@@ -392,7 +403,8 @@ async function onCallback(env, q) {
     if (val === "ask") { await ack(); return say(env, chat, "Delete all your data and stop alerts?", { inline_keyboard: [[{ text: "Yes, delete", callback_data: "x:yes" }, { text: "Cancel", callback_data: "x:no" }]] }); }
     if (val === "yes") {
       if (isOwner) { await ack("Owner data kept"); return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, text: "As the admin your account stays. Use /pause to stop alerts." }); }
-      await env.DB.prepare("DELETE FROM users WHERE chat=? AND status='approved'").bind(chat).run();   // only approved users can self-delete (blocked/denied rows stay so the block holds)
+      await env.DB.prepare("DELETE FROM users WHERE chat=? AND status='approved'").bind(chat).run();
+      try { await env.DB.prepare("DELETE FROM search_history WHERE chat=?").bind(chat).run(); } catch (e) { /* no history table yet */ }   // only approved users can self-delete (blocked/denied rows stay so the block holds)
       await ack("Deleted"); return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, text: "Your data is deleted and alerts are off." });
     }
     if (val === "no") { await ack(); return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, text: "Cancelled. Nothing was deleted." }); }
@@ -451,6 +463,10 @@ export default {
       if (url.pathname === "/api/users" && req.method === "GET") {
         const { results } = await env.DB.prepare("SELECT chat,skills,exp_lo,exp_hi,locs,sent FROM users WHERE ready=1 AND paused=0 AND status='approved' AND (expires=0 OR expires>?)").bind(Date.now()).all();
         return Response.json(results.map((r) => ({ chat: r.chat, owner: String(r.chat) === String(env.OWNER_CHAT_ID), skills: JSON.parse(r.skills), exp: [r.exp_lo, r.exp_hi], locs: JSON.parse(r.locs), sent: JSON.parse(r.sent) })));
+      }
+      if (url.pathname === "/api/history" && req.method === "GET") {
+        const { results } = await env.DB.prepare("SELECT chat,skills,exp_lo,exp_hi,locs,at FROM search_history ORDER BY id DESC LIMIT 1000").all();
+        return Response.json(results.map((r) => ({ chat: r.chat, skills: JSON.parse(r.skills), exp: [r.exp_lo, r.exp_hi], locs: JSON.parse(r.locs), at: r.at })));
       }
       if (url.pathname === "/api/sent" && req.method === "POST") {
         const body = await req.json(); const stmts = [];

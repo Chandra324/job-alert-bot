@@ -675,7 +675,7 @@ def years_fit(text, lo_u, hi_u, tol=1):
         rng.append((lo, hi, bool(_STRICT.search(text[max(0, m.start() - 40): m.end()])), bool(m.group(3))))
     if not rng:
         return "not stated"
-    if any(lo > hi_u + (0 if strict else tol) for lo, _, strict, _ in rng):
+    if any(lo > hi_u + (0 if strict or is_range else tol) for lo, _, strict, is_range in rng):   # an explicit range ('6-9 yrs') is a real requirement: no tolerance
         return None
     if not any(lo <= hi_u + tol and hi >= (lo_u if is_range else lo_u - 1) for lo, hi, _, is_range in rng):
         return None
