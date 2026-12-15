@@ -24,6 +24,8 @@ ADZUNA_ID = os.environ.get("ADZUNA_APP_ID", "")          # optional: Adzuna Indi
 ADZUNA_KEY = os.environ.get("ADZUNA_APP_KEY", "")
 ADZUNA_EVERY_MIN = int(os.environ.get("ADZUNA_EVERY_MIN", "120"))   # free tier is quota-limited; the job runs every 5 min
 JSEARCH_KEY = os.environ.get("JSEARCH_API_KEY", "")      # optional (RapidAPI): Google-for-Jobs data incl. LinkedIn/Indeed/Naukri listings
+JOOBLE_KEY = os.environ.get("JOOBLE_API_KEY", "")        # optional: free key from jooble.org/api/about (aggregates Naukri-style Indian boards)
+JOOBLE_EVERY_MIN = int(os.environ.get("JOOBLE_EVERY_MIN", "720"))   # free keys have small request quotas -> few calls, spread out
 JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tier is ~200 requests/month
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 
@@ -560,6 +562,43 @@ def fetch_jsearch(plan):
         time.sleep(0.5)
 
 
+def jooble_due():
+    return bool(JOOBLE_KEY) and (DRY or (int(time.time() // 60) % JOOBLE_EVERY_MIN) < 10)
+
+
+def _jooble_date(v):
+    """'2026-12-10T00:00:00.0000000' (7 fractional digits, no zone) -> aware UTC datetime"""
+    v = re.sub(r"(\.\d{6})\d+", r"\1", str(v or ""))
+    return parse_dt(v if re.search(r"(Z|[+-]\d\d:?\d\d)$", v) else v + "+00:00") if v else None
+
+
+def fetch_jooble(plan):
+    """Jooble aggregates many job boards (incl. Indian ones). Snippets are short, so a match needs the skill in the title."""
+    seen = set()
+    for q, kind, place in plan:
+        where = place.title() if kind == "country" else place if kind == "raw" else ""
+        body = json.dumps({"keywords": q, "location": where, "page": "1"}).encode()
+        req = urllib.request.Request(f"https://jooble.org/api/{up.quote(JOOBLE_KEY, safe='')}", data=body,
+                                     headers={"Content-Type": "application/json", **UA})
+        try:
+            data = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        except Exception as e:
+            print(f"jooble failed for '{q}': {type(e).__name__}", file=sys.stderr)
+            if getattr(e, "code", 0) in (401, 403, 429):
+                return                                 # bad key / quota used up: stop calling
+            continue
+        for j in data.get("jobs", []):
+            link = j.get("link", "")
+            jid_ = str(j.get("id") or hashlib.sha1(link.encode()).hexdigest()[:12])
+            if not link or jid_ in seen:
+                continue
+            seen.add(jid_)
+            yield dict(id=f"jb:{jid_}", company=clean(j.get("company")) or "Unknown", title=clean(j.get("title")), url=link,
+                       loc=clean(j.get("location")) or where, date=_jooble_date(j.get("updated")), desc=clean(j.get("snippet")),
+                       salary=clean(j.get("salary")))
+        time.sleep(0.5)
+
+
 def adzuna_due():
     if not (ADZUNA_ID and ADZUNA_KEY):
         return False
@@ -706,6 +745,12 @@ def collect(users=()):
     for j in fetch_open_feeds():
         agg.setdefault(j["id"], j)
     print(f"open feeds + hiring posts: {len(agg) - n0} postings")
+    if jooble_due():
+        n0 = len(agg)
+        for j in fetch_jooble(search_plan(users, CFG.get("jooble_max_queries", 4))):
+            if j["date"]:
+                agg.setdefault(j["id"], j)
+        print(f"jooble: {len(agg) - n0} postings")
     if jsearch_due():
         n0 = len(agg)
         for j in fetch_jsearch(search_plan(users, JSEARCH_MAX_QUERIES)):

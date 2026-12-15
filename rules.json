@@ -620,6 +620,7 @@
   "adzuna_max_queries": 10,
   "jsearch_max_queries": 3,
   "workable_max_queries": 14,
+  "jooble_max_queries": 4,
   "discover_max": 30,
   "discover_retry_days": 30,
   "years_tolerance": 2,

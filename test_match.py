@@ -162,5 +162,25 @@ class OpenFeeds(unittest.TestCase):
         self.assertIsNone(bot.hn_job({"objectID": "1", "comment_text": "hi"}))
 
 
+class JoobleFeed(unittest.TestCase):
+    def test_parses_response_and_stops_on_quota(self):
+        import io, json as _j, urllib.error
+        from unittest import mock
+        body = {"jobs": [{"title": "Java <b>Developer</b>", "location": "Hyderabad", "snippet": "Spring Boot &nbsp; 3 years experience", "salary": "", "source": "x",
+                          "link": "https://jooble.org/desc/1", "company": "Acme", "updated": "2026-12-10T00:00:00.0000000", "id": 123},
+                         {"title": "dup", "link": "https://jooble.org/desc/1", "id": 123}]}
+        class R(io.BytesIO):
+            pass
+        with mock.patch.object(bot, "JOOBLE_KEY", "k"), mock.patch("urllib.request.urlopen", return_value=R(_j.dumps(body).encode())), mock.patch("time.sleep"):
+            jobs = list(bot.fetch_jooble([("java developer", "country", "india")]))
+        self.assertEqual(len(jobs), 1); j = jobs[0]
+        self.assertEqual((j["id"], j["title"], j["company"]), ("jb:123", "Java Developer", "Acme"))
+        self.assertEqual(j["date"].year, 2026); self.assertIsNotNone(j["date"].tzinfo)
+        err = urllib.error.HTTPError("u", 429, "quota", {}, None)
+        with mock.patch.object(bot, "JOOBLE_KEY", "k"), mock.patch("urllib.request.urlopen", side_effect=err) as m, mock.patch("time.sleep"):
+            self.assertEqual(list(bot.fetch_jooble([("a", "country", "india"), ("b", "country", "india")])), [])
+            self.assertEqual(m.call_count, 1)             # stopped after the first 429
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
