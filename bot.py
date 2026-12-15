@@ -712,8 +712,9 @@ def evaluate(job, u, regs):
     primary = list(regs)[:2]                       # the skills the user listed first = their core stack
     core_cnt = sum(counts[p] for p in primary)
     need = min(2, len(regs))                       # distinct skills the description must show when the title has none
-    strong_desc = core_cnt >= 2 and len(d_hits) >= need
-    desc_ok = strong_desc and (GENERIC.search(title) or (TECHY.search(title) and len(d_hits) >= min(3, len(regs))))
+    all_cnt = sum(counts.values())                 # any of the user's skills counts, not just the first two they listed
+    strong_desc = all_cnt >= 2 and len(d_hits) >= need
+    desc_ok = strong_desc and (GENERIC.search(title) or (TECHY.search(title) and len(d_hits) >= min(2, len(regs))))
     if not (t_hits or desc_ok):
         return None, "weak-skill-match"
     fit = years_fit(job["desc"] + " " + title, lo, hi, tol=0 if (hi <= CFG["strict_senior_up_to_years"] and SENIOR_SOFT.search(title)) else CFG["years_tolerance"])

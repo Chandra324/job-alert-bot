@@ -326,6 +326,9 @@ async function onMessage(env, m) {
     return completeSetup(env, u, chat, null);
   }
   if (u.step === "await_loc") { u.locs = [...new Set([...u.locs, ...parseList(text, 10)])].slice(0, 12); u.step = "loc"; await saveUser(env, u); return show(env, u, chat, null, "loc"); }
+  if (u.step === "skills" && text && !cmd) {               // plain text while on the skills screen = skills they typed
+    u.skills = [...new Set([...u.skills, ...parseList(text)])].slice(0, 20); await saveUser(env, u); return show(env, u, chat, null, "skills");
+  }
   await saveUser(env, u);
   if (u.ready) return show(env, u, chat, null, "menu");
   return show(env, u, chat, null, ["exp", "loc", "skills"].includes(u.step) ? u.step : "role");
@@ -351,7 +354,10 @@ async function onCallback(env, q) {
   }
 
   if (kind === "r") {
-    if (val === "_own") { u.step = "skills"; await saveUser(env, u); await ack(); return show(env, u, chat, msgId, "skills"); }
+    if (val === "_own") {                                  // show the grid AND ask them to type, so typed skills are actually captured
+      u.step = "await_skills"; await saveUser(env, u); await ack(); await show(env, u, chat, msgId, "skills");
+      return say(env, chat, "✍️ Type your skills separated by commas, e.g. <i>kafka, elasticsearch, spark</i>\n<i>List your strongest skill first - it counts most when matching jobs.</i>");
+    }
     const role = ROLES[parseInt(val, 10)]; if (!role) return ack();
     u.skills = [...role[1]]; const k = finishEdit(u, "exp"); await saveUser(env, u); await ack(role[0]); return show(env, u, chat, msgId, k);
   }
