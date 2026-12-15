@@ -605,7 +605,7 @@
   "block_hard_up_to_years": 7,
   "block_lead_up_to_years": 3,
   "block_senior_up_to_years": 3,
-  "block_level_up_to_years": 4,
+  "block_level_up_to_years": 3,
   "strict_senior_up_to_years": 4,
   "talent500_max_queries": 8,
   "talent500_pages": 3,

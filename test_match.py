@@ -36,7 +36,7 @@ class Accuracy(unittest.TestCase):
         self.ok("Software Engineer", "Build services in Java and Spring Boot. Java experience required. Microservices.")
 
     def test_seniority_and_levels(self):
-        self.no("seniority", "Java Engineering Manager"); self.ok("Lead Java Engineer", "Java Spring Boot"); self.no("seniority", "Software Engineer III - Java")
+        self.no("seniority", "Java Engineering Manager"); self.ok("Lead Java Engineer", "Java Spring Boot"); self.ok("Software Engineer III - Java", "Java Spring Boot")
         self.no("seniority", "Senior Java Developer", "Java Spring Boot")          # 'Senior' + no stated years
         self.ok("Senior Java Developer", "Java Spring Boot. 3-5 years of experience.")
 
