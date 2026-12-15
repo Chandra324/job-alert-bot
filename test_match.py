@@ -150,5 +150,17 @@ class DedupeSkills(unittest.TestCase):
         self.assertNotEqual(bot.skill_key("sql"), bot.skill_key("postgresql"))
 
 
+class OpenFeeds(unittest.TestCase):
+    def test_hn_hiring_post_becomes_a_job(self):
+        c = {"objectID": "123", "created_at": "2026-12-10T10:00:00Z",
+             "comment_text": "Acme Labs | Backend Engineer (Java) | Bengaluru, India / Remote | Full-time<p>We use Java, Spring Boot and Kafka. 3+ years of experience."}
+        j = bot.hn_job(c)
+        self.assertEqual((j["company"], j["title"]), ("Acme Labs", "Backend Engineer (Java)"))
+        self.assertIn("Bengaluru", j["loc"]); self.assertTrue(j["url"].endswith("id=123")); self.assertIsNotNone(j["date"])
+        u = {"chat": "1", "skills": ["java", "spring boot"], "exp": [3, 4], "locs": ["india"], "sent": []}
+        self.assertIsNotNone(bot.evaluate(j, u, {s: bot.skill_re(s) for s in u["skills"]})[0])
+        self.assertIsNone(bot.hn_job({"objectID": "1", "comment_text": "hi"}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -358,6 +358,107 @@ def fetch_workable(plan):
             time.sleep(0.3)
 
 
+# ---------------- free open job feeds + 'Who is hiring' posts (small companies, startups, anyone who posts a role) ----------------
+def _sec(v):
+    """epoch seconds (str/int) -> datetime"""
+    try:
+        return parse_dt(float(v) * 1000)
+    except (TypeError, ValueError):
+        return None
+
+
+def _json(url):
+    return json.loads(get(url))
+
+
+def fetch_remotive():
+    for j in _json("https://remotive.com/api/remote-jobs?category=software-dev").get("jobs", []):
+        yield dict(id=f"rt:{j['id']}", company=j.get("company_name", "").strip() or "Unknown", title=clean(j.get("title")), url=j.get("url", ""),
+                   loc=f'{j.get("candidate_required_location") or "Worldwide"} Remote', date=parse_dt(j.get("publication_date")),
+                   desc=clean(j.get("description")), mode="remote", salary=j.get("salary") or "")
+
+
+def fetch_remoteok():
+    for j in _json("https://remoteok.com/api")[1:]:                       # first element is the legal notice
+        yield dict(id=f"ro:{j['id']}", company=j.get("company") or "Unknown", title=clean(j.get("position")), url=j.get("url") or j.get("apply_url", ""),
+                   loc=f'{j.get("location") or "Worldwide"} Remote', date=parse_dt(j.get("date")), desc=clean(j.get("description")), mode="remote")
+
+
+def fetch_arbeitnow():
+    for page in (1, 2, 3):
+        for j in _json(f"https://www.arbeitnow.com/api/job-board-api?page={page}").get("data", []):
+            yield dict(id=f"an:{j['slug']}", company=j.get("company_name") or "Unknown", title=clean(j.get("title")), url=j.get("url", ""),
+                       loc=(j.get("location") or "") + (" Remote" if j.get("remote") else ""), date=_sec(j.get("created_at")),
+                       desc=clean(j.get("description")), mode="remote" if j.get("remote") else "")
+
+
+def fetch_himalayas():
+    cursor = ""
+    for _ in range(3):
+        d = _json("https://himalayas.app/jobs/api?limit=100" + (f"&cursor={cursor}" if cursor else ""))
+        for j in d.get("jobs", []):
+            places = j.get("locationRestrictions") or []
+            yield dict(id=f"hm:{j.get('guid') or j.get('applicationLink')}", company=j.get("companyName") or "Unknown", title=clean(j.get("title")),
+                       url=j.get("applicationLink") or j.get("guid", ""), loc=(", ".join(places) if places else "Worldwide") + " Remote",
+                       date=_sec(j.get("pubDate")), desc=clean(j.get("description")), mode="remote")
+        cursor = d.get("nextCursor") or ""
+        if not cursor:
+            break
+
+
+def fetch_jobicy():
+    for j in _json("https://jobicy.com/api/v2/remote-jobs?count=100&industry=dev").get("jobs", []):
+        yield dict(id=f"jc:{j['id']}", company=j.get("companyName") or "Unknown", title=clean(j.get("jobTitle")), url=j.get("url", ""),
+                   loc=f'{j.get("jobGeo") or "Worldwide"} Remote', date=parse_dt(j.get("pubDate")), desc=clean(j.get("jobDescription")), mode="remote")
+
+
+def hn_job(c):
+    """One top-level comment of the monthly 'Ask HN: Who is hiring?' thread -> a job. Posters write 'Company | Role | Location | ...' on line 1."""
+    text = html.unescape(c.get("comment_text") or "")
+    head = clean(re.split(r"<p>|<br\s*/?>", text, maxsplit=1)[0])
+    if len(head) < 8:
+        return None
+    parts = [x.strip() for x in head.split("|")]
+    company = parts[0][:60] or "Unknown"
+    title = parts[1] if len(parts) > 1 else head[:100]
+    return dict(id=f"hn:{c['objectID']}", company=company, title=title[:120], url=f"https://news.ycombinator.com/item?id={c['objectID']}",
+                loc=" | ".join(parts[2:])[:120] if len(parts) > 2 else head, date=parse_dt(c.get("created_at")), desc=clean(text))
+
+
+def fetch_hn_hiring():
+    """Latest 'Who is hiring?' thread: small companies and founders posting roles directly."""
+    s = _json("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=6")
+    story = next((h for h in s.get("hits", []) if "who is hiring" in (h.get("title") or "").lower()), None)
+    if not story:
+        return
+    for page in range(4):
+        d = _json(f"https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_{story['objectID']}&hitsPerPage=500&page={page}")
+        for c in d.get("hits", []):
+            if str(c.get("parent_id")) == str(story["objectID"]):         # top-level comments only = actual job posts
+                j = hn_job(c)
+                if j:
+                    yield j
+        if page + 1 >= d.get("nbPages", 0):
+            break
+
+
+OPEN_FEEDS = [("remotive", fetch_remotive), ("remoteok", fetch_remoteok), ("arbeitnow", fetch_arbeitnow),
+              ("himalayas", fetch_himalayas), ("jobicy", fetch_jobicy), ("hn-hiring", fetch_hn_hiring)]
+
+
+def fetch_open_feeds():
+    for name, fn in OPEN_FEEDS:
+        n = 0
+        try:
+            for j in fn():
+                if j["date"] and j["title"]:
+                    n += 1
+                    yield j
+        except Exception as e:                                           # one feed being down never stops the run
+            print(f"feed failed {name}: {type(e).__name__}", file=sys.stderr)
+        print(f"  feed {name}: {n} postings")
+
+
 def _t500_post(path, body):
     last = None
     for host in CFG["talent500_api"]:                         # first host that answers wins (the .com alias does not always resolve)
@@ -601,6 +702,10 @@ def collect(users=()):
             if j["date"]:
                 agg.setdefault(j["id"], j)
         print(f"talent500: {len(agg) - n0} postings from {len(plan)} searches ({len(st['t500'])} cached)")
+    n0 = len(agg)
+    for j in fetch_open_feeds():
+        agg.setdefault(j["id"], j)
+    print(f"open feeds + hiring posts: {len(agg) - n0} postings")
     if jsearch_due():
         n0 = len(agg)
         for j in fetch_jsearch(search_plan(users, JSEARCH_MAX_QUERIES)):
