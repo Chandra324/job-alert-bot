@@ -142,5 +142,13 @@ class NoRepeats(unittest.TestCase):
         self.assertNotIn("sent=excluded.sent", src)                                  # profile saves never overwrite it with a stale copy
 
 
+class DedupeSkills(unittest.TestCase):
+    def test_spelling_variants_are_one_skill(self):
+        keys = [bot.skill_key(x) for x in ["Spring Boot", "springboot", "spring-boot", "microservice", "Microservices", "node.js", "nodejs"]]
+        self.assertEqual(len(set(keys[:3])), 1); self.assertEqual(len(set(keys[3:5])), 1)
+        self.assertNotEqual(bot.skill_key("java"), bot.skill_key("javascript")); self.assertNotEqual(bot.skill_key("c++"), bot.skill_key("c"))
+        self.assertNotEqual(bot.skill_key("sql"), bot.skill_key("postgresql"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

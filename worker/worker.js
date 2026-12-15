@@ -73,7 +73,11 @@ async function getUser(env, chat) {
   if (!r) return null;
   return { ...r, skills: JSON.parse(r.skills), locs: JSON.parse(r.locs) };
 }
+// 'Spring Boot' / 'spring-boot' / 'springboot', 'microservice' / 'microservices' are one skill. Keeps the first one typed (order = priority).
+const skillKey = (x) => String(x).toLowerCase().replace(/[^a-z0-9+#]/g, "").replace(/(?<=.{4})s$/, "");
+const dedupeSkills = (list) => { const seen = new Set(); return list.filter((x) => { const k = skillKey(x); if (!k || seen.has(k)) return false; seen.add(k); return true; }); };
 async function saveUser(env, u) {
+  u.skills = dedupeSkills(u.skills);
   await env.DB.prepare(
     `INSERT INTO users(chat,name,username,skills,exp_lo,exp_hi,locs,step,ready,paused,sent,status,expires,reminded,requested,updated)
      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

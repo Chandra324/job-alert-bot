@@ -83,6 +83,10 @@ def skill_variants(skill):
     return {v for v in out if v}
 
 
+def skill_key(skill):
+    return re.sub(r"(?<=.{4})s$", "", re.sub(r"[^a-z0-9+#]", "", skill.lower()))
+
+
 def skill_re(skill):
     return words_rx(skill_variants(skill))
 
@@ -783,6 +787,9 @@ def main():
         users = api("/api/users")
     if not users:
         print("no active users"); return
+    for u in users:                                   # 'spring boot' / 'springboot' / 'spring-boot' are one skill; first typed wins
+        seen = set()
+        u["skills"] = [s for s in u["skills"] if not ((k := skill_key(s)) in seen or seen.add(k))]
     set_vocab(users)                                  # every user's own skills extend the tech vocabulary
     jobs = collect(users)
     now = datetime.now(timezone.utc)
