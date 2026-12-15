@@ -621,6 +621,7 @@
   "jsearch_max_queries": 3,
   "workable_max_queries": 30,
   "jooble_max_queries": 4,
+  "min_match_pct": 15,
   "discover_max": 30,
   "discover_retry_days": 30,
   "years_tolerance": 2,

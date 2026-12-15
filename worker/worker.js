@@ -188,9 +188,46 @@ const parseList = (s, max = 15) => [...new Set(String(s).split(/[,\n;]/).map((x)
 const PHRASES = ["spring boot", "spring data", "spring security", "rest api", "rest apis", "machine learning", "deep learning", "data engineer", "data science", "data analyst",
   "sap cpi", "sap abap", "sap fico", "sap hana", "sap pi/po", "apache spark", "apache kafka", "power bi", "react native", "node js", "elastic search", "big data",
   "unit testing", "system design", "ci/cd", "spring cloud", "web services", "full stack", "core java", "azure devops", "aws lambda"];
-function parseSkills(text, max = 20) {
+// A pasted profile ("- Backend: Java (Core, Java 8+), Spring Boot 3, ..."): drop bullets and "Label:" prefixes, keep what is inside brackets as
+// skills of their own, drop bare version numbers ("17", "Java 8+", "Spring Boot 3" -> "spring boot"), split "HTML5/CSS3" but keep "ci/cd".
+const NOT_SKILLS = new Set(["core", "basics", "basic", "fundamentals", "etc", "and more", "others", "tools", "skills"]);
+const KEEP_SLASH = new Set(["ci/cd", "pi/po", "ui/ux", "tcp/ip", "i/o", "ml/ai", "ai/ml", "pl/sql", "a/b"]);
+function normSkill(x) {
+  x = x.toLowerCase().replace(/[()\[\]{}"'`*]/g, " ").replace(/\s+/g, " ").trim().replace(/[.:;]+$/, "").trim();
+  x = x.replace(/\s+(v|version\s*)?\d+(\.\d+)*\+?$/, "").replace(/^(html|css)\d+$/, "$1").trim();      // trailing version only
+  if (!/[a-z]/.test(x) || x.length < 2 || NOT_SKILLS.has(x) || x.split(" ").length > 5) return "";
+  return x.slice(0, 40);
+}
+function parsePasted(text, max) {
+  const out = [];
+  const add = (raw) => {
+    const t = String(raw).toLowerCase();
+    const parts = !KEEP_SLASH.has(t.trim()) && /^[a-z0-9+#.]{3,}\/[a-z0-9+#.]{3,}$/.test(t.trim()) ? t.trim().split("/") : [t];
+    for (const q of parts) { const n = normSkill(q); if (n) out.push(n); }
+  };
+  for (let line of String(text).split(/\n/)) {
+    line = line.replace(/^\s*([-\u2022*\u2013\u00b7>]|\d+[.)])\s*/, "").trim();
+    if (!line) continue;
+    const m = line.match(/^([^:(),]{1,45}):\s*(.*)$/);                   // "Backend: ..." -> keep what follows; "Header:" alone is dropped
+    if (m) line = m[2];
+    if (!line) continue;
+    let depth = 0, cur = "", items = [];
+    for (const ch of line) {
+      if (ch === "(" || ch === "[") depth++; if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+      if ((ch === "," || ch === ";") && depth === 0) { items.push(cur); cur = ""; } else cur += ch;
+    }
+    items.push(cur);
+    for (const it of items) {
+      const b = it.match(/^([^(\[]*)[(\[](.*)[)\]]\s*(.*)$/);
+      if (b) { add(b[1] + " " + b[3]); for (const inner of b[2].split(/[,;]/)) add(inner); } else add(it);
+    }
+  }
+  return [...new Set(out)].slice(0, max);
+}
+function parseSkills(text, max = 40) {
   const t = String(text).toLowerCase();
-  if (/[,;\n]/.test(t)) return parseList(t, max);
+  if (/[(\[:\n]/.test(t)) return parsePasted(t, max);
+  if (/[,;]/.test(t)) return parseList(t, max);
   const words = t.replace(/\b(and|with|using|&)\b/g, " ").split(/\s+/).filter((w) => w && w !== "&");
   if (words.length < 3) return parseList(t, max);                        // 'spring boot', 'sap cpi' stay one skill
   const out = [];
@@ -341,7 +378,7 @@ async function ownerCallback(env, q, data) {
 // ---------- Telegram updates ----------
 async function onMessage(env, m) {
   if (!m.chat || m.chat.type !== "private" || typeof m.text !== "string" || !m.from) return;
-  const chat = String(m.chat.id), raw = m.text.trim().slice(0, 500), text = BTN[raw] || raw;
+  const chat = String(m.chat.id), raw = m.text.trim().slice(0, 3000), text = BTN[raw] || raw;
   const isOwner = chat === ownerId(env);
   const [cmdRaw, ...rest] = text.split(/\s+/);
   const cmd = cmdRaw.startsWith("/") ? cmdRaw.split("@")[0].toLowerCase() : "";
@@ -370,7 +407,7 @@ async function onMessage(env, m) {
   if (cmd === "/pause") { u.paused = 1; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
   if (cmd === "/resume") { u.paused = 0; await saveUser(env, u); return show(env, u, chat, null, "menu"); }
 
-  if (u.step === "await_skills") { u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 20); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills"); }
+  if (u.step === "await_skills") { u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 40); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills"); }
   if (u.step === "await_exp") {
     const r = parseExp(text); if (!r) return say(env, chat, "Please type like <b>3-4</b> or <b>2</b>.");
     [u.exp_lo, u.exp_hi] = r;
@@ -379,7 +416,7 @@ async function onMessage(env, m) {
   }
   if (u.step === "await_loc") { u.locs = [...new Set([...u.locs, ...parseList(text, 10)])].slice(0, 12); u.step = "loc"; await saveUser(env, u); return show(env, u, chat, null, "loc"); }
   if ((u.step === "skills" || (u.step === "role" && !u.ready)) && text && !cmd) {   // plain text on the skills (or first) screen = skills they typed
-    u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 20); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills");
+    u.skills = [...new Set([...u.skills, ...parseSkills(text)])].slice(0, 40); u.step = "skills"; await saveUser(env, u); return show(env, u, chat, null, "skills");
   }
   await saveUser(env, u);
   if (u.ready) return show(env, u, chat, null, "menu");
@@ -420,8 +457,8 @@ async function onCallback(env, q) {
   if (kind === "s") {
     if (val === "_done") { if (!u.skills.length) return ack("Select at least one skill first", true); const k = finishEdit(u, "exp"); await saveUser(env, u); await ack(); return show(env, u, chat, msgId, k); }
     if (val === "_type") { u.step = "await_skills"; await saveUser(env, u); await ack(); return say(env, chat, "✍️ Type your skills separated by commas, e.g. <i>kafka, elasticsearch, spark</i>"); }
-    const next = await toggleList(env, chat, "skills", val, 20);
-    if (next) u.skills = next; else { u.skills = u.skills.includes(val) ? u.skills.filter((x) => x !== val) : [...u.skills, val].slice(0, 20); await saveUser(env, u); }
+    const next = await toggleList(env, chat, "skills", val, 40);
+    if (next) u.skills = next; else { u.skills = u.skills.includes(val) ? u.skills.filter((x) => x !== val) : [...u.skills, val].slice(0, 40); await saveUser(env, u); }
     await ack(); return show(env, u, chat, msgId, "skills");
   }
   if (kind === "e") {

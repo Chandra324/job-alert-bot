@@ -898,6 +898,8 @@ def evaluate(job, u, regs):
     hits = list(dict.fromkeys(t_hits + d_hits))
     score = len(t_hits) * 3 + len(d_hits) + min(core_cnt, 6) // 2
     pct = round(100 * (0.5 * len(hits) / len(regs) + 0.3 * bool(t_hits) + 0.2 * min(core_cnt, 4) / 4))   # skills covered + in title + how central
+    if pct < CFG.get("min_match_pct", 0):          # huge pasted skill lists would otherwise match anything that mentions two of them
+        return None, "low-match"
     return (fit, hits, score, pct), "ok"
 
 

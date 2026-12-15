@@ -182,5 +182,16 @@ class JoobleFeed(unittest.TestCase):
             self.assertEqual(m.call_count, 1)             # stopped after the first 429
 
 
+class BigSkillList(unittest.TestCase):
+    def test_huge_profile_still_needs_a_real_match(self):
+        sk = ["java", "spring boot", "kafka", "azure", "docker", "jenkins", "react", "css", "mysql", "postgresql", "aws", "kubernetes", "terraform", "sql"]
+        u = {"chat": "1", "skills": sk, "exp": [3, 5], "locs": ["india"], "sent": []}
+        regs = {x: bot.skill_re(x) for x in sk}
+        weak = dict(title="Platform Engineer", desc="We use docker and kubernetes daily. 3 years of experience.", loc="Bangalore, India")
+        self.assertEqual(bot.evaluate(weak, u, regs)[1], "low-match")
+        good = dict(title="Java Developer", desc="Java, Spring Boot, Kafka on Azure. 3-5 years of experience.", loc="Bangalore, India")
+        self.assertEqual(bot.evaluate(good, u, regs)[1], "ok")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -129,6 +129,13 @@ await tapId(700001, "s:sql"); await tapId(700000, "s:microservices");          /
 check("older update id arriving later is NOT dropped", !JSON.parse(users.get("9100").skills).includes("microservices") && !JSON.parse(users.get("9100").skills).includes("sql"));
 await Promise.all([tapId(700010, "s:java"), tapId(700011, "s:spring boot")]);   // two taps at the same instant
 check("simultaneous taps both apply", JSON.parse(users.get("9100").skills).length === 0);
+// ---- a whole pasted profile (bullets, "Label:", brackets, versions) ----
+await post(msg(9200, "/start", "Paste")); await post(cb(1000, "a:9200:30")); await post(msg(9200, "/start")); await post(cb(9200, "r:_own"));
+await post(msg(9200, "Technical Competencies & Profile:\n\n  - Backend: Java (Core, Java 8+, 17, 21), Spring Boot 3, Spring Data JPA, Hibernate ORM, REST APIs, Microservices, Spring Security\n  - Messaging & Streaming: Apache Kafka, Azure Event Hub (Event-Driven Architecture, asynchronous processing)\n  - Cloud & DevOps: Azure (AKS, Application Gateway), Docker, CI/CD (Azure DevOps, GitHub Actions, Jenkins), Kong Konnect\n  - AI & Emerging Tech: Spring AI, LangChain4j, RAG pipelines, Vector Search (PGVector)\n  - Frontend & Databases: React.js, JavaScript, HTML5/CSS3, PostgreSQL, MySQL\n"));
+{ const sk = JSON.parse(users.get("9200").skills);
+  const must = ["java", "spring boot", "spring data jpa", "hibernate orm", "microservices", "spring security", "apache kafka", "azure event hub", "azure", "docker", "ci/cd", "azure devops", "github actions", "jenkins", "spring ai", "langchain4j", "pgvector", "react.js", "javascript", "html", "css", "postgresql", "mysql"];
+  check("pasted profile -> clean skill list (no bullets/labels/versions)", must.every((m) => sk.includes(m)) && !sk.some((x) => /[:(]|^-|^\d+$|\)$/.test(x)));
+  check("pasted profile keeps the first skills first", sk[0] === "java" && sk[1] === "spring boot"); }
 // ---- reliable timer ----
 ghCalls = []; await cron(); check("no GitHub token configured -> timer does nothing", ghCalls.length === 0);
 env.GITHUB_TOKEN = "t0k"; env.GITHUB_REPO = "me/repo"; ghCalls = []; await cron();
