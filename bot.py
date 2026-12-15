@@ -414,6 +414,25 @@ def fetch_jobicy():
                    loc=f'{j.get("jobGeo") or "Worldwide"} Remote', date=parse_dt(j.get("pubDate")), desc=clean(j.get("jobDescription")), mode="remote")
 
 
+def fetch_jobicy_skills(users, limit=10):
+    """Jobicy tag search for every user's own skills (round-robin, first skills first) - the generic feed misses niche stacks."""
+    skills = []
+    for i in range(max((len(u["skills"]) for u in users), default=0)):
+        for u in users:
+            if i < len(u["skills"]) and u["skills"][i] not in skills:
+                skills.append(u["skills"][i])
+    for sk in skills[:limit]:
+        try:
+            jobs = _json(f"https://jobicy.com/api/v2/remote-jobs?count=50&tag={up.quote(sk)}").get("jobs", [])
+        except Exception as e:
+            print(f"jobicy tag failed for '{sk}': {type(e).__name__}", file=sys.stderr)
+            continue
+        for j in jobs:
+            yield dict(id=f"jc:{j['id']}", company=j.get("companyName") or "Unknown", title=clean(j.get("jobTitle")), url=j.get("url", ""),
+                       loc=f'{j.get("jobGeo") or "Worldwide"} Remote', date=parse_dt(j.get("pubDate")), desc=clean(j.get("jobDescription")), mode="remote")
+        time.sleep(0.4)
+
+
 def hn_job(c):
     """One top-level comment of the monthly 'Ask HN: Who is hiring?' thread -> a job. Posters write 'Company | Role | Location | ...' on line 1."""
     text = html.unescape(c.get("comment_text") or "")
@@ -742,7 +761,7 @@ def collect(users=()):
                 agg.setdefault(j["id"], j)
         print(f"talent500: {len(agg) - n0} postings from {len(plan)} searches ({len(st['t500'])} cached)")
     n0 = len(agg)
-    for j in fetch_open_feeds():
+    for j in list(fetch_open_feeds()) + list(fetch_jobicy_skills(users)):
         agg.setdefault(j["id"], j)
     print(f"open feeds + hiring posts: {len(agg) - n0} postings")
     if jooble_due():
