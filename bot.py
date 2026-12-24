@@ -26,6 +26,7 @@ ADZUNA_EVERY_MIN = int(os.environ.get("ADZUNA_EVERY_MIN", "120"))   # free tier 
 JSEARCH_KEY = os.environ.get("JSEARCH_API_KEY", "")      # optional (RapidAPI): Google-for-Jobs data incl. LinkedIn/Indeed/Naukri listings
 JOOBLE_KEY = os.environ.get("JOOBLE_API_KEY", "")        # optional: free key from jooble.org/api/about (aggregates Naukri-style Indian boards)
 JOOBLE_EVERY_MIN = int(os.environ.get("JOOBLE_EVERY_MIN", "720"))   # free keys have small request quotas -> few calls, spread out
+WORKDAY_EVERY_MIN = int(os.environ.get("WORKDAY_EVERY_MIN", "60"))   # Workday refuses portals that are asked too often
 JSEARCH_EVERY_MIN = int(os.environ.get("JSEARCH_EVERY_MIN", "720"))   # free tier is ~200 requests/month
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36"}
 
@@ -638,6 +639,10 @@ def fetch_talent500(plan, st):
         del cache[i]
 
 
+def workday_due():
+    return DRY or int(time.time() // 60) % WORKDAY_EVERY_MIN < 10     # the run that starts on the hour
+
+
 def jsearch_due():
     return bool(JSEARCH_KEY) and (DRY or (int(time.time() // 60) % JSEARCH_EVERY_MIN) < 10)
 
@@ -814,7 +819,8 @@ def collect(users=()):
     tasks = [(ATS_FETCH[k], s) for k in ATS_PROBE for s in comps.get(k, [])] + \
             [(lambda s, c=c: fetch_sr(s, c), s) for s in comps.get("sr", []) for c in sr_codes]
     places = user_countries(users)
-    tasks += [(lambda s: fetch_wd(s, places), s) for s in comps.get("wd", [])]
+    if workday_due():
+        tasks += [(lambda s: fetch_wd(s, places), s) for s in comps.get("wd", [])]
     tasks += [(lambda s: fetch_amazon(s, places), s) for s in comps.get("amazon", [])]
 
     def run(t):
