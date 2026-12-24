@@ -260,15 +260,18 @@ def fetch_wd(spec, countries=("India",)):
     host = f"https://{tenant}.wd{instance}.myworkdayjobs.com"
     api = f"{host}/wday/cxs/{tenant}/{site}"
     found = {}
-    for country in countries:
-        for off in (0, 20):
-            body = json.dumps({"appliedFacets": {}, "limit": 20, "offset": off, "searchText": f"software engineer {country}"}).encode()
+    # one page for at most three countries, India first: Workday refuses a portal asked more often than that
+    for country in sorted(countries, key=lambda c: c != "India")[:3]:
+        body = json.dumps({"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": f"software engineer {country}"}).encode()
+        try:
             page = _retry_429(urllib.request.Request(f"{api}/jobs", data=body,
                                                      headers={**UA, "Content-Type": "application/json"}))
-            for p in page.get("jobPostings", []):
-                found.setdefault(p.get("externalPath", ""), p)
-            if len(page.get("jobPostings", [])) < 20:
-                break
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or not found:
+                raise
+            break                                   # keep what the earlier countries returned
+        for p in page.get("jobPostings", []):
+            found.setdefault(p.get("externalPath", ""), p)
     budget = 20
     deadline = time.time() + 45          # the whole run has a time limit; newest postings come first anyway
     for path, p in found.items():
