@@ -10,7 +10,7 @@ on whole-word skills + experience + location, and sends each NEW job to Telegram
 Env: TELEGRAM_BOT_TOKEN, WORKER_URL, API_SECRET
 """
 import concurrent.futures as cf, hashlib, html, json, os, re, sys, time
-import urllib.parse as up, urllib.request
+import urllib.error, urllib.parse as up, urllib.request
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -240,6 +240,87 @@ def fetch_sr(slug, code="in"):
                        date=parse_dt(p.get("releasedDate")), desc=text, mode="remote" if loc.get("remote") else "")
         if len(page.get("content", [])) < 100:
             break
+
+
+def _retry_429(req):
+    """Workday refuses bursts with HTTP 429: wait and try again."""
+    for attempt in (1, 2, 3, 4):
+        try:
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return json.loads(r.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or attempt == 4:
+                raise
+            time.sleep(3 * attempt)
+
+
+def fetch_wd(spec, countries=("India",)):
+    """Workday careers page (spec = tenant|instance|site). Details are read only for developer roles posted recently."""
+    tenant, instance, site = spec.split("|")
+    host = f"https://{tenant}.wd{instance}.myworkdayjobs.com"
+    api = f"{host}/wday/cxs/{tenant}/{site}"
+    found = {}
+    for country in countries:
+        for off in (0, 20):
+            body = json.dumps({"appliedFacets": {}, "limit": 20, "offset": off, "searchText": f"software engineer {country}"}).encode()
+            page = _retry_429(urllib.request.Request(f"{api}/jobs", data=body,
+                                                     headers={**UA, "Content-Type": "application/json"}))
+            for p in page.get("jobPostings", []):
+                found.setdefault(p.get("externalPath", ""), p)
+            if len(page.get("jobPostings", [])) < 20:
+                break
+    budget = 20
+    deadline = time.time() + 45          # the whole run has a time limit; newest postings come first anyway
+    for path, p in found.items():
+        if time.time() > deadline:
+            break
+        age = re.search(r"(today|yesterday|(\d+)\+? days)", p.get("postedOn", ""), re.I)
+        if not path or not budget or not TECHY.search(p.get("title", "").lower()) or (age and int(age.group(2) or 0) > WINDOW_DAYS):
+            continue
+        budget -= 1
+        time.sleep(0.3)
+        try:
+            d = _retry_429(urllib.request.Request(api + path, headers={**UA, "Accept": "application/json"}))["jobPostingInfo"]
+        except Exception:
+            continue
+        loc = " / ".join([d.get("location", "")] + (d.get("additionalLocations") or []))
+        country = (d.get("country") or {}).get("descriptor", "")
+        yield dict(id=f"wd:{tenant}:{d.get('jobReqId') or path}", company=tenant, title=p["title"],
+                   url=d.get("externalUrl") or f"{host}/{site}{path}", loc=f"{loc}, {country}",
+                   date=parse_dt(d.get("startDate")), desc=clean(d.get("jobDescription")))
+
+
+AMAZON_CODES = {"India": "IND", "United Kingdom": "GBR", "United States": "USA", "Germany": "DEU", "Canada": "CAN",
+                "Singapore": "SGP", "United Arab Emirates": "ARE", "Australia": "AUS", "Netherlands": "NLD", "Ireland": "IRL"}
+
+
+def fetch_amazon(_, countries=("India",)):
+    for country in countries:
+        code = AMAZON_CODES.get(country)
+        if not code:
+            continue
+        q = up.urlencode({"base_query": "software engineer", "sort": "recent", "result_limit": 100,
+                          "normalized_country_code[]": code})
+        for j in json.loads(get(f"https://www.amazon.jobs/en/search.json?{q}")).get("jobs", []):
+            try:
+                date = datetime.strptime(" ".join(j["posted_date"].split()), "%B %d, %Y").replace(tzinfo=timezone.utc)
+            except (KeyError, ValueError):
+                continue
+            yield dict(id=f"amz:{j.get('id_icims') or j.get('job_path')}", company="Amazon", title=j.get("title", ""),
+                       url="https://www.amazon.jobs" + j.get("job_path", ""), loc=j.get("normalized_location") or j.get("location", ""),
+                       date=date, desc=clean(j.get("description", "") + " " + j.get("basic_qualifications", "")))
+
+
+def user_countries(users):
+    """Country names (for portal searches) behind the users' chosen locations; India when nobody chose one."""
+    names = []
+    for u in users:
+        for w in u.get("locs", []):
+            group = w if w in LOC_GROUPS else CITY_GROUP.get(w)
+            if group and group not in names:
+                names.append(group)
+    full = {"uae": "United Arab Emirates", "united kingdom": "United Kingdom", "united states": "United States"}
+    return [full.get(n, n.title()) for n in names] or ["India"]
 
 
 # ---------------- salary / work-mode helpers ----------------
@@ -729,6 +810,9 @@ def collect(users=()):
     sr_codes = country_codes(users, "smartrecruiters") or (["in"] if not users else [])
     tasks = [(ATS_FETCH[k], s) for k in ATS_PROBE for s in comps.get(k, [])] + \
             [(lambda s, c=c: fetch_sr(s, c), s) for s in comps.get("sr", []) for c in sr_codes]
+    places = user_countries(users)
+    tasks += [(lambda s: fetch_wd(s, places), s) for s in comps.get("wd", [])]
+    tasks += [(lambda s: fetch_amazon(s, places), s) for s in comps.get("amazon", [])]
 
     def run(t):
         try:

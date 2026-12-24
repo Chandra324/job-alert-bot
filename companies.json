@@ -96,7 +96,41 @@
   "cloudsek",
   "kaseya",
   "observeai",
-  "turing"
+  "turing",
+  "anaplan",
+  "appian",
+  "solarwinds",
+  "contentstack",
+  "yext",
+  "zuora",
+  "bloomreach",
+  "flexport",
+  "hackerrank",
+  "singlestore",
+  "yugabyte",
+  "starburst",
+  "razorpaysoftwareprivatelimited",
+  "devrev",
+  "neo4j",
+  "okx",
+  "celonis",
+  "deliveroo",
+  "binance",
+  "tailscale",
+  "mercury",
+  "bybit",
+  "valtech",
+  "adyen",
+  "verkada",
+  "hellofresh",
+  "faire",
+  "ripple",
+  "payoneer",
+  "monzo",
+  "pingidentity",
+  "contentful",
+  "tamara",
+  "cultureamp"
  ],
  "lv": [
   "freshworks",
@@ -111,7 +145,10 @@
   "docusign",
   "fampay",
   "pocketfm",
-  "drivetrain"
+  "drivetrain",
+  "jumpcloud",
+  "nium",
+  "moonpay"
  ],
  "ab": [
   "navi",
@@ -154,7 +191,25 @@
   "bureau",
   "headout",
   "spotdraft",
-  "scaler"
+  "scaler",
+  "clickhouse",
+  "elevenlabs",
+  "servicetitan",
+  "sophos",
+  "airwallex",
+  "xero",
+  "kong",
+  "cohere",
+  "lightspeedhq",
+  "getyourguide",
+  "render",
+  "wealthsimple",
+  "perplexity",
+  "nubank",
+  "cribl",
+  "camunda",
+  "mollie",
+  "mural"
  ],
  "sr": [
   "BoschGroup",
@@ -172,6 +227,24 @@
   "cars24",
   "lendingkart",
   "newtonschool",
-  "beamery"
+  "beamery",
+  "jitterbit",
+  "seek",
+  "canva",
+  "ServiceNow",
+  "Wise",
+  "Continental",
+  "Ubisoft2",
+  "WesternDigital"
+ ],
+ "wd": [
+  "salesforce|12|External_Career_Site",
+  "paypal|1|jobs",
+  "pwc|3|Global_Experienced_Careers",
+  "spgi|5|SPGI_Careers",
+  "motorolasolutions|5|Careers"
+ ],
+ "amazon": [
+  "amazon"
  ]
 }
